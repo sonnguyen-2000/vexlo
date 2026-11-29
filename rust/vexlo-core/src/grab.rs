@@ -83,7 +83,7 @@ pub fn link_type(url: &str) -> String {
     category::category_of(url, "file").id().to_string()
 }
 
-fn utf16_prefix(s: &str, n: usize) -> String {
+pub fn utf16_prefix(s: &str, n: usize) -> String {
     let mut out = String::new();
     let mut used = 0;
     for c in s.chars() {

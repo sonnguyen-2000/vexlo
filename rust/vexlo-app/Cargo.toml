@@ -1,0 +1,28 @@
+[package]
+name = "vexlo-app"
+version = "0.1.0"
+edition = "2021"
+description = "Vexlo desktop shell (Tauri): windows, tray, start-up, bridge to the Rust engine"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+vexlo-core = { path = "../vexlo-core" }
+vexlo-net = { path = "../vexlo-net" }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-clipboard-manager = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+sys-locale = "0.3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

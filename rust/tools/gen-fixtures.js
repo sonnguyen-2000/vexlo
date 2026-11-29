@@ -28,7 +28,7 @@ const pick = (a) => a[Math.floor(rnd() * a.length)];
 const POOL = ['a', 'B', 'z', '0', '9', ' ', ' ', '.', '.', '-', '_', '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\t', '\n', 'é', 'ü', 'ệ', 'Ă', '日', '本', '\u00a0', '\u3000', '\ufffd', '\ufeff', '%', '%20', '%C3%A9', '%zz', '%E6%97%A5', ';', '=', "'", 'file', 'CON', 'nul', 'com1', 'LPT9', '.mp4', '.exe', '.zip', 'x'.repeat(40)];
 const randomString = (n) => { let s = ''; const k = 1 + Math.floor(rnd() * n); for (let i = 0; i < k; i++) { s += pick(POOL); } return s; };
 
-const out = { sanitize: [], cd: [], url: [], mime: [], web: [], pick: [], cat: [], plan: [], retry: [], sched: [], meter: [], classify: [], probe: [], proxy: [], bypass: [], urljoin: [], hls: [], variant: [], dash: [], dur: [], ytmedia: [], ytfmt: [], ytprog: [], yterr: [], tomin: [], dsched: [], limit: [], dupes: [], ytinfo: [], qkind: [], queue: [], limits: [], stats: [], api: [], apihdr: [], apicim: [], arch: [], archcmd: [], archparse: [], archfail: [], grab: [], grabtype: [], grabtitle: [], dllink: [] };
+const out = { sanitize: [], cd: [], url: [], mime: [], web: [], pick: [], cat: [], plan: [], retry: [], sched: [], meter: [], classify: [], probe: [], proxy: [], bypass: [], urljoin: [], hls: [], variant: [], dash: [], dur: [], ytmedia: [], ytfmt: [], ytprog: [], yterr: [], tomin: [], dsched: [], limit: [], dupes: [], ytinfo: [], qkind: [], queue: [], limits: [], stats: [], api: [], apihdr: [], apicim: [], arch: [], archcmd: [], archparse: [], archfail: [], grab: [], grabtype: [], grabtitle: [], dllink: [], settings: [] };
 
 const sanitizeCases = ['', ' ', '...', 'a.b.c', 'CON', 'con.txt', 'com1', 'LPT1.log', 'COM0', 'a'.repeat(300) + '.mp4', '日本語'.repeat(80) + '.zip', 'x'.repeat(179) + '.verylongextension1234567890', 'file name . ', '  .hidden', 'a\u00a0\u00a0b', 'a:b*c?d"e<f>g|h', 'tab\there', '\ufffdabc\ufffd', '😀'.repeat(100) + '.mp4', '..a..', 'name.'];
 for (let i = 0; i < 400; i++) { sanitizeCases.push(randomString(12)); }
@@ -618,11 +618,51 @@ function grabFixtures() {
   for (const c of clip) { out.dllink.push([hex(c), hex(util.downloadLinkIn(c))]); }
 }
 
+function settingsFixtures() {
+  // the real code of src/main/main.js (it needs Electron to load, so the two pieces are cut out of the file and run here)
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.js'), 'utf8');
+  const a = src.indexOf('const DEFAULTS = {');
+  const b = src.indexOf('function clampSettings(s) {');
+  const c = src.indexOf('\n}\n', b) + 3;
+  const crypto = require('crypto');
+  const mod = new Function('crypto', src.slice(a, src.indexOf('};', a) + 3) + '\n' + src.slice(b, c) + '\nreturn { DEFAULTS, clampSettings };')(crypto);
+  const numbers = [0, 1, 2, 3, 5, 10, 11, 32, 33, -4, 0.4, 0.5, 1.5, 2.5, -0.5, 6877, 80, 1023, 1024, 65535, 65536, 99999999999, 12345678, '7', ' 8 ', '9.6', '', 'abc', null, true, false, [], [4], [1, 2], {}, 'x1', '1e3', '-0', '0.5'];
+  const bools = [true, false, 0, 1, '', 'no', 'false', null, [], {}, 0.0, 'x'];
+  const times = ['01:00', '1:05', '23:59', '24:00', '9:60', '00:00', '12:3', '12:345', 'ab:cd', '', null, 5, true, '08:00 ', ' 08:00', '2:30', '19:59', '29:00', '1:2:3', '١٢:٣٠', '12:30\n'];
+  const strs = ['', 'a', '  spaced  ', 'x'.repeat(600), '日本'.repeat(200), null, 5, 'D:\\Tools', '\u00a0pad\u00a0', 'http://127.0.0.1:8080 '];
+  const days = [[0, 1, 2], [6, 6, 0], [7, -1, 3], ['2', '3', 'x'], [1.5, 2], [], 'all', null, [null, true, false], [[1], [2, 3]], 5];
+  const enums = { language: ['auto', 'vi', 'en', 'fr', '', null, 'VI'], theme: ['system', 'light', 'dark', 'x', 5], mediaCookies: ['none', 'firefox', 'chrome', 'edge', 'brave', 'safari', ''], progressOnError: ['ask', 'close', 'keep', 'x'], proxyMode: ['off', 'system', 'custom', 'x'], deleteMode: ['ask', 'list', 'files', 'x'] };
+  const tokens = ['', 'abc123', null, 5, 'x'.repeat(40), undefined];
+  const gen = (i) => {
+    const o = {};
+    const maybe = (k, v) => { if (rnd() < 0.8 || i < 3) { o[k] = v; } };
+    for (const k of ['maxConcurrent', 'connections', 'speedLimitKB', 'limitWindowKB', 'port']) { maybe(k, pick(numbers)); }
+    for (const k of ['categorize', 'confirm', 'closeToTray', 'startWithOS', 'startHidden', 'notify', 'progressWindow', 'progressFloat', 'progressAutoClose', 'scheduleEnabled', 'autoUpdate', 'clipboardWatch', 'autoExtract', 'limitWindowEnabled']) { maybe(k, pick(bools)); }
+    for (const k of ['scheduleStart', 'scheduleStop', 'limitWindowFrom', 'limitWindowTo']) { maybe(k, pick(times)); }
+    for (const k of ['downloadDir', 'extractToolDir', 'proxyUrl']) { maybe(k, pick(strs)); }
+    maybe('scheduleDays', pick(days));
+    for (const [k, v] of Object.entries(enums)) { maybe(k, pick(v)); }
+    maybe('token', pick(tokens));
+    maybe('unknownKey', 'dropped');
+    return o;
+  };
+  const inputs = [{}, mod.DEFAULTS, { ...mod.DEFAULTS, token: 'keepme' }];
+  for (let i = 0; i < 400; i++) { inputs.push(gen(i)); }
+  for (const inp of inputs) {
+    const text = JSON.stringify(inp);
+    const res = mod.clampSettings(JSON.parse(text));
+    const tokenKept = typeof inp.token === 'string' && inp.token;
+    if (!tokenKept) { res.token = '<gen>'; }
+    out.settings.push([hex(text), hex(JSON.stringify(res))]);
+  }
+}
+
 async function main() {
   await queueFixtures();
   statsFixtures();
   archiveFixtures();
   grabFixtures();
+  settingsFixtures();
   await apiFixtures(); // last: it draws random numbers too, and the fixtures above must not change
   const dir = path.join(__dirname, '..', 'vexlo-core', 'tests', 'fixtures');
   fs.mkdirSync(dir, { recursive: true });

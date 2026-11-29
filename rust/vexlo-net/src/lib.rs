@@ -8,6 +8,7 @@ pub mod error;
 pub mod fetch;
 pub mod import;
 pub mod segmented;
+pub mod settings;
 pub mod ytdlp;
 pub mod limiter;
 pub mod manager;

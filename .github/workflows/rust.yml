@@ -2,7 +2,7 @@ name: rust-core
 # Checks the Rust port (rust/) on every push that touches it. The release workflow is unchanged.
 on:
   push:
-    paths: ['rust/**', '.github/workflows/rust.yml', 'src/core/util.js', 'src/core/category.js', 'src/core/hls.js', 'src/core/dash.js', 'src/core/download.js', 'src/core/http.js', 'src/core/limiter.js', 'src/core/schedule.js', 'src/core/dupes.js', 'src/core/ytdlp.js', 'src/core/manager.js', 'src/core/stats.js', 'src/core/api.js', 'src/core/grab.js', 'native/host.js']
+    paths: ['rust/**', '.github/workflows/rust.yml', 'src/core/util.js', 'src/core/category.js', 'src/core/hls.js', 'src/core/dash.js', 'src/core/download.js', 'src/core/http.js', 'src/core/limiter.js', 'src/core/schedule.js', 'src/core/dupes.js', 'src/core/ytdlp.js', 'src/core/manager.js', 'src/core/stats.js', 'src/core/api.js', 'src/core/grab.js', 'src/main/main.js', 'src/main/preload.js', 'src/renderer/**', 'native/host.js']
   pull_request:
     paths: ['rust/**']
 jobs:
@@ -26,3 +26,18 @@ jobs:
         shell: bash
       - name: cargo test
         run: cargo test --manifest-path rust/Cargo.toml
+  app:
+    # the Tauri desktop shell (rust/vexlo-app): it must at least build; the exe is kept for trying it by hand
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/vexlo-app
+      - name: Build the app
+        run: cargo build --release --manifest-path rust/vexlo-app/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vexlo-rust-app
+          path: rust/vexlo-app/target/release/vexlo-app.exe

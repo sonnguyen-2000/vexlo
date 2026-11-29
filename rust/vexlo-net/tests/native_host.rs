@@ -110,3 +110,20 @@ async fn messages_are_answered_and_logged() {
     assert_eq!(r["ok"], false);
     assert!(r["error"].as_str().unwrap().len() > 0);
 }
+
+#[test]
+fn settings_are_clamped_like_the_javascript_app() {
+    use vexlo_net::settings::clamp;
+    let text = std::fs::read_to_string(format!("{}/../vexlo-core/tests/fixtures/settings.tsv", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut bad = vec![];
+    for line in text.lines() {
+        let (a, b) = line.split_once('\t').unwrap();
+        let input: Value = serde_json::from_str(&unhex(a)).unwrap();
+        let want: Value = serde_json::from_str(&unhex(b)).unwrap();
+        let got = Value::Object(clamp(input.as_object().unwrap(), &|| "<gen>".to_string()));
+        if got.to_string() != want.to_string() {
+            bad.push(format!("input {}\n want {}\n got  {}", unhex(a), want, got));
+        }
+    }
+    assert!(bad.is_empty(), "{} mismatches, first:\n{}", bad.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
+}

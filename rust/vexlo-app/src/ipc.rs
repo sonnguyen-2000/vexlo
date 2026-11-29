@@ -1,0 +1,256 @@
+//! The one Tauri command the pages use: `ipc(channel, args)`, with the same channel names and answers as the Electron
+//! `ipcMain.handle` calls. Channels that are not ported yet answer with an error the page shows.
+use crate::{now_ms, Core, VERSION};
+use serde_json::{json, Map, Value};
+use std::path::Path;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use vexlo_core::category::{category_of, folder_for};
+use vexlo_core::queue::detect_kind;
+use vexlo_net::settings;
+
+fn ids(v: Option<&Value>) -> Vec<String> {
+    match v {
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+        Some(Value::String(s)) => vec![s.clone()],
+        _ => vec![],
+    }
+}
+
+fn text(v: &Value, k: &str) -> String {
+    v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+/// A finished download is counted in the statistics (they never get in the way of a download).
+pub fn record_done(core: &Core, s: &Value) {
+    let url = text(s, "url");
+    let host = url
+        .split("://")
+        .nth(1)
+        .and_then(|r| r.split(|c| c == '/' || c == '?' || c == '#').next())
+        .map(|h| h.rsplit('@').next().unwrap_or(h))
+        .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase())
+        .map(|h| h.strip_prefix("www.").map(|x| x.to_string()).unwrap_or(h))
+        .unwrap_or_default();
+    let size = s.get("size").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let got = s.get("downloaded").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let name = { let f = text(s, "filename"); if f.is_empty() { url.clone() } else { f } };
+    let kind = category_of(&name, &text(s, "kind")).id().to_string();
+    let mut st = core.stats.lock().unwrap();
+    st.record(size.max(got), &host, &kind, now_ms());
+    let _ = st.save();
+}
+
+fn category_dir(core: &Core, name_or_url: &str, kind: &str) -> String {
+    let base = core.setting_str("downloadDir");
+    if core.setting_bool("categorize") {
+        folder_for(Path::new(&base), name_or_url, kind).to_string_lossy().to_string()
+    } else {
+        base
+    }
+}
+
+fn task_field(core: &Core, id: &str, k: &str) -> String {
+    core.manager.get(id).map(|t| text(&t, k)).unwrap_or_default()
+}
+
+fn tally(t: &vexlo_core::stats::Tally) -> Value {
+    json!({ "bytes": t.bytes, "count": t.count })
+}
+
+fn named(rows: &[(String, vexlo_core::stats::Tally)]) -> Value {
+    Value::Array(rows.iter().map(|(n, t)| json!({ "name": n, "bytes": t.bytes, "count": t.count })).collect())
+}
+
+fn stats_json(core: &Core) -> Value {
+    let s = core.stats.lock().unwrap().summary(now_ms(), 14);
+    json!({
+        "today": tally(&s.today), "week": tally(&s.week), "month": tally(&s.month), "total": tally(&s.total), "since": s.since,
+        "days": s.days.iter().map(|d| json!({ "date": d.date, "bytes": d.bytes, "count": d.count })).collect::<Vec<_>>(),
+        "hosts": named(&s.hosts), "types": named(&s.types),
+    })
+}
+
+#[tauri::command]
+pub async fn ipc(app: AppHandle, state: State<'_, Arc<Core>>, channel: String, args: Vec<Value>) -> Result<Value, String> {
+    let core: Arc<Core> = state.inner().clone();
+    let a = |i: usize| args.get(i);
+    let vi = core.lang() == "vi";
+    match channel.as_str() {
+        "dl:list" => Ok(Value::Array(core.manager.list().into_iter().filter(|x| !x.get("pending").and_then(|p| p.as_bool()).unwrap_or(false)).collect())),
+        "dl:add" => {
+            let o = a(0).cloned().unwrap_or(Value::Null);
+            let urls: Vec<String> = o
+                .get("urls")
+                .and_then(|u| u.as_array())
+                .map(|l| l.iter().filter_map(|x| x.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default();
+            let (mut out, mut errors) = (vec![], vec![]);
+            let fixed_name = if urls.len() == 1 { text(&o, "filename") } else { String::new() };
+            let fixed_dir = text(&o, "dir");
+            for url in &urls {
+                let kind = detect_kind(url, &text(&o, "kind"));
+                let dir = if !fixed_dir.is_empty() { fixed_dir.clone() } else { category_dir(&core, if fixed_name.is_empty() { url } else { &fixed_name }, kind) };
+                let wanted = o.get("connections").and_then(|c| c.as_f64()).filter(|c| *c != 0.0).unwrap_or(core.setting_i64("connections") as f64);
+                let mut item = Map::new();
+                item.insert("url".into(), json!(url));
+                if !fixed_name.is_empty() {
+                    item.insert("filename".into(), json!(fixed_name));
+                }
+                item.insert("dir".into(), json!(dir));
+                let auto = core.setting_bool("categorize") && fixed_dir.is_empty() && fixed_name.is_empty();
+                item.insert("autoBase".into(), json!(if auto { core.setting_str("downloadDir") } else { String::new() }));
+                if let Some(q) = o.get("quality").and_then(|q| q.as_str()) {
+                    item.insert("quality".into(), json!(q));
+                }
+                item.insert("connections".into(), json!(wanted));
+                item.insert("start".into(), json!(o.get("start") != Some(&json!(false))));
+                match core.manager.add(&Value::Object(item)) {
+                    Ok(id) => out.push(json!(id)),
+                    Err(e) => errors.push(json!({ "url": url, "error": e })),
+                }
+            }
+            Ok(json!({ "ids": out, "errors": errors }))
+        }
+        "dl:pause" => {
+            for id in ids(a(0)) {
+                core.manager.pause(&id).await;
+            }
+            Ok(json!(true))
+        }
+        "dl:resume" => {
+            for id in ids(a(0)) {
+                core.manager.resume(&id);
+            }
+            Ok(json!(true))
+        }
+        "dl:remove" => {
+            let del = a(1).and_then(|d| d.as_bool()).unwrap_or(false);
+            for id in ids(a(0)) {
+                core.manager.remove(&id, del).await;
+            }
+            Ok(json!(true))
+        }
+        "dl:taskLimit" => Ok(json!(core.manager.set_task_limit(&ids(a(0)), a(1).and_then(|k| k.as_f64()).unwrap_or(0.0)))),
+        "dl:prioritize" => Ok(json!(core.manager.prioritize(&ids(a(0)), a(1).and_then(|m| m.as_str()) == Some("bottom")))),
+        "dl:pauseAll" => {
+            core.manager.pause_all().await;
+            Ok(json!(true))
+        }
+        "dl:resumeAll" => {
+            core.manager.resume_all();
+            Ok(json!(true))
+        }
+        "dl:clearDone" => {
+            for t in core.manager.list() {
+                if text(&t, "status") == "done" {
+                    core.manager.remove(&text(&t, "id"), false).await;
+                }
+            }
+            Ok(json!(true))
+        }
+        "dl:open" => {
+            let id = a(0).and_then(|i| i.as_str()).unwrap_or("");
+            let p = task_field(&core, id, "path");
+            if p.is_empty() || !Path::new(&p).exists() {
+                return Ok(json!(if vi { "Không tìm thấy tệp (có thể đã bị xóa hoặc di chuyển)" } else { "File not found (it may have been deleted or moved)" }));
+            }
+            Ok(json!(app.opener().open_path(p, None::<&str>).err().map(|e| e.to_string()).unwrap_or_default()))
+        }
+        "dl:showInFolder" => {
+            let id = a(0).and_then(|i| i.as_str()).unwrap_or("");
+            let p = task_field(&core, id, "path");
+            if !p.is_empty() && Path::new(&p).exists() {
+                let _ = app.opener().reveal_item_in_dir(&p);
+            } else {
+                let dir = task_field(&core, id, "dir");
+                if !dir.is_empty() && Path::new(&dir).exists() {
+                    let _ = app.opener().open_path(dir, None::<&str>);
+                }
+            }
+            Ok(json!(true))
+        }
+        "dl:openPage" => {
+            let id = a(0).and_then(|i| i.as_str()).unwrap_or("");
+            let page = core.manager.get(id).and_then(|t| t.get("meta").and_then(|m| m.get("page")).and_then(|p| p.as_str()).map(|s| s.to_string())).unwrap_or_default();
+            if page.to_ascii_lowercase().starts_with("http://") || page.to_ascii_lowercase().starts_with("https://") {
+                let _ = app.opener().open_url(page, None::<&str>);
+                return Ok(json!(true));
+            }
+            Ok(json!(false))
+        }
+        "dl:preview" => {
+            let id = a(0).and_then(|i| i.as_str()).unwrap_or("");
+            let r = core.manager.preview(id).await;
+            if r.get("ok") != Some(&json!(true)) {
+                return Ok(json!({ "ok": false, "reason": r.get("reason").and_then(|x| x.as_str()).unwrap_or("error") }));
+            }
+            match app.opener().open_path(text(&r, "path"), None::<&str>) {
+                Ok(_) => Ok(json!({ "ok": true, "done": r.get("done") == Some(&json!(true)) })),
+                Err(e) => Ok(json!({ "ok": false, "reason": "open", "error": e.to_string() })),
+            }
+        }
+        "dl:copyLink" => {
+            let id = a(0).and_then(|i| i.as_str()).unwrap_or("");
+            let url = task_field(&core, id, "url");
+            if !url.is_empty() {
+                let _ = app.clipboard().write_text(url);
+            }
+            Ok(json!(true))
+        }
+        "settings:get" => Ok(Value::Object(core.settings.lock().unwrap().clone())),
+        "settings:set" => {
+            let patch = a(0).and_then(|p| p.as_object()).cloned().unwrap_or_default();
+            let (old_port, old_token) = (core.setting_i64("port"), core.setting_str("token"));
+            let now = {
+                let mut g = core.settings.lock().unwrap();
+                for (k, v) in patch {
+                    g.insert(k, v);
+                }
+                let c = settings::clamp(&g, &settings::random_token);
+                *g = c.clone();
+                c
+            };
+            core.save_settings();
+            core.apply_settings(&app);
+            if old_port != core.setting_i64("port") || old_token != core.setting_str("token") {
+                crate::start_api(&core, &app).await;
+            }
+            let _ = app.emit("settings:changed", Value::Object(now.clone()));
+            Ok(Value::Object(now))
+        }
+        "app:info" => Ok(json!({
+            "version": VERSION, "port": core.setting_i64("port"), "token": core.setting_str("token"),
+            "apiOk": core.api.lock().unwrap().is_some() && core.api_error.lock().unwrap().is_empty(),
+            "apiError": core.api_error.lock().unwrap().clone(), "extensionDir": "",
+            "platform": if cfg!(windows) { "win32" } else if cfg!(target_os = "macos") { "darwin" } else { "linux" },
+            "defaultDir": core.setting_str("downloadDir"), "justUpdated": null,
+        })),
+        "dialog:chooseFolder" => {
+            let start = a(0).and_then(|d| d.as_str()).filter(|d| !d.is_empty()).map(|d| d.to_string()).unwrap_or_else(|| core.setting_str("downloadDir"));
+            let app2 = app.clone();
+            let picked = tauri::async_runtime::spawn_blocking(move || {
+                let mut b = app2.dialog().file();
+                if !start.is_empty() {
+                    b = b.set_directory(start);
+                }
+                b.blocking_pick_folder()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(json!(picked.map(|p| p.to_string()).unwrap_or_default()))
+        }
+        "stats:get" => Ok(stats_json(&core)),
+        "stats:reset" => {
+            let mut st = core.stats.lock().unwrap();
+            st.reset(now_ms());
+            let _ = st.save();
+            Ok(json!(true))
+        }
+        "confirm:resize" => Ok(Value::Null),
+        other => Err(format!("{} ({})", if vi { "Chức năng này chưa có trong bản Rust" } else { "Not available in the Rust build yet" }, other)),
+    }
+}

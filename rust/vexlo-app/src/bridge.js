@@ -1,0 +1,71 @@
+// Gives the pages the same `window.vexlo` object the Electron preload does, backed by one Tauri command.
+(function () {
+  const EVENTS = new Set(['dl:update', 'dl:added', 'dl:removed', 'settings:changed', 'app:status', 'confirm:info', 'after:changed', 'update:status', 'update:restarting', 'app:resync', 'extract:update']);
+  const invoke = (channel, args) => window.__TAURI__.core.invoke('ipc', { channel, args });
+  const call = (ch) => (...args) => invoke(ch, args);
+  window.vexlo = {
+    list: call('dl:list'),
+    add: call('dl:add'),
+    pause: call('dl:pause'),
+    resume: call('dl:resume'),
+    remove: call('dl:remove'),
+    pauseAll: call('dl:pauseAll'),
+    resumeAll: call('dl:resumeAll'),
+    clearDone: call('dl:clearDone'),
+    open: call('dl:open'),
+    showInFolder: call('dl:showInFolder'),
+    copyLink: call('dl:copyLink'),
+    hashFile: call('dl:hash'),
+    prioritize: call('dl:prioritize'),
+    taskLimit: call('dl:taskLimit'),
+    openPage: call('dl:openPage'),
+    refreshLink: call('dl:refresh'),
+    getSettings: call('settings:get'),
+    setSettings: call('settings:set'),
+    appInfo: call('app:info'),
+    updateCheck: call('update:check'),
+    releaseNotes: call('app:releaseNotes'),
+    exportList: call('app:exportList'),
+    importList: call('app:importList'),
+    scanFile: call('dl:scan'),
+    extractFile: call('dl:extract'),
+    extractGet: call('extract:get'),
+    extractCancel: call('extract:cancel'),
+    extractFolder: call('extract:folder'),
+    archiveList: call('archive:list'),
+    statsGet: call('stats:get'),
+    previewDownload: call('dl:preview'),
+    ytdlpStatus: call('ytdlp:status'),
+    ytdlpUpdate: call('ytdlp:update'),
+    statsReset: call('stats:reset'),
+    archiveExtract: call('archive:extract'),
+    extractClose: call('extract:close'),
+    whatsNew: call('app:whatsNew'),
+    grabScan: call('grab:scan'),
+    grabAdd: call('grab:add'),
+    exportLog: call('app:exportLog'),
+    repair: call('app:repair'),
+    recovery: call('rec:do'),
+    updateStatus: call('update:status'),
+    updateInstall: call('update:install'),
+    openExtensionFolder: call('app:openExtensionFolder'),
+    chooseFolder: call('dialog:chooseFolder'),
+    confirmGet: call('confirm:get'),
+    confirmCheck: call('confirm:check'),
+    confirmResolve: call('confirm:resolve'),
+    afterGet: call('after:get'),
+    afterSet: call('after:set'),
+    afterCountdown: call('after:countdown'),
+    afterNow: call('after:now'),
+    afterCancel: call('after:cancel'),
+    progressGet: call('progress:get'),
+    progressClose: call('progress:close'),
+    confirmResize: (h) => { if (Number.isFinite(h)) { invoke('confirm:resize', [Math.round(h)]).catch(() => {}); } },
+    on(channel, cb) {
+      if (!EVENTS.has(channel) || typeof cb !== 'function') { return () => {}; }
+      let off = null; let dead = false;
+      window.__TAURI__.event.listen(channel, (e) => cb(e.payload)).then((u) => { if (dead) { u(); } else { off = u; } });
+      return () => { dead = true; if (off) { off(); } };
+    },
+  };
+})();
