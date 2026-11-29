@@ -7,11 +7,13 @@
 use crate::api::ApiBackend;
 use crate::download::Download;
 use crate::limiter::{SpeedLimiter, TaskLimiter};
+use crate::preview::{self, Preview};
+use crate::probe::probe;
 use crate::resolve::ResolvePath;
 use crate::segmented::SegmentedDownload;
 use crate::store;
 use crate::taskjson::*;
-use crate::ytdlp::{MediaConfig, MediaDeps, MediaDownload};
+use crate::ytdlp::{fetch_info, MediaConfig, MediaDeps, MediaDownload};
 use futures_util::future::BoxFuture;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -24,7 +26,7 @@ use tokio::task::JoinHandle;
 use vexlo_core::queue::{
     clamp_connections, clamp_task_limit, detect_kind, media_limit_kb, Queue, Status as QStatus,
 };
-use vexlo_core::util::{sanitize_filename, unique_path};
+use vexlo_core::util::{pick_filename, sanitize_filename, unique_path};
 
 #[derive(Clone)]
 pub struct ManagerConfig {
@@ -1085,6 +1087,161 @@ impl Manager {
         }
         self.emit_snapshot("update", id);
         self.schedule_save();
+    }
+
+    /// Change saved fields of a task that is not running (the engine is rebuilt from the changed JSON).
+    fn patch_fields(&self, id: &str, f: impl FnOnce(&mut Map<String, Value>)) {
+        {
+            let mut g = self.sh.state.lock().unwrap();
+            let st = &mut *g;
+            Self::sync_entry(st, id);
+            let status = match st.queue.get(id) {
+                Some(e) if e.status != QStatus::Downloading => e.status.as_str(),
+                _ => return,
+            };
+            let mut m = match st.tasks.get(id) {
+                Some(t) => t.state_map(status),
+                None => return,
+            };
+            f(&mut m);
+            let task = self.build_task(id, &Value::Object(m));
+            st.tasks.insert(id.to_string(), task);
+            Self::sync_entry(st, id);
+        }
+        self.emit_snapshot("update", id);
+    }
+
+    /// "Xem thử": a playable copy of what an unfinished download has so far (a finished one just returns its file).
+    /// Answers `{ok, path, bytes}`, `{ok, path, done}` or `{ok:false, reason}`.
+    pub async fn preview(&self, id: &str) -> Value {
+        enum Src {
+            File(crate::download::DownloadState),
+            Seg(crate::segmented::SegState),
+            Media(crate::ytdlp::MediaState),
+        }
+        let src = {
+            let g = self.sh.state.lock().unwrap();
+            let t = match g.tasks.get(id) {
+                Some(t) => t,
+                None => return json!({ "ok": false, "reason": "none" }),
+            };
+            let status = t.runner.status();
+            if status == "done" {
+                let m = t.state_map(status);
+                let p = m.get("path").and_then(|p| p.as_str()).unwrap_or("");
+                if !p.is_empty() {
+                    return json!({ "ok": true, "path": p, "done": true });
+                }
+            }
+            match &t.runner {
+                Runner::File(d) => Src::File(d.state()),
+                Runner::Seg(d) => Src::Seg(d.state()),
+                Runner::Media(d) => Src::Media(d.state()),
+            }
+        };
+        let r = tokio::task::spawn_blocking(move || {
+            let dir = preview::preview_dir();
+            match src {
+                Src::File(s) => preview::preview_file(&s, &dir),
+                Src::Seg(s) => preview::preview_seg(&s, &dir),
+                Src::Media(s) => preview::preview_media(&s, &dir),
+            }
+        })
+        .await
+        .unwrap_or(Preview::No("error"));
+        r.to_json()
+    }
+
+    /// Ask the server about a pending task (name, size, resumable) so a confirm window can show real values.
+    /// Never fails; returns the updated snapshot, with `probeError` when the server could not be asked.
+    pub async fn probe_info(&self, id: &str) -> Option<Value> {
+        let m = {
+            let g = self.sh.state.lock().unwrap();
+            let t = g.tasks.get(id)?;
+            t.state_map(t.runner.status())
+        };
+        let text = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let kind = kind_of(&Value::Object(m.clone()));
+        let url = text("url");
+        let user_named = m
+            .get("userNamed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let with = |extra: Vec<(&str, Value)>| {
+            let mut snap = self.get(id).unwrap_or(Value::Null);
+            if let Some(o) = snap.as_object_mut() {
+                for (k, v) in extra {
+                    o.insert(k.to_string(), v);
+                }
+            }
+            snap
+        };
+        if kind == "media" {
+            let media = self.sh.defaults.lock().unwrap().media.clone();
+            return Some(
+                match fetch_info(&self.sh.client, &self.sh.bin_dir, &url, &media).await {
+                    Err(e) => with(vec![
+                        ("probeError", json!(e)),
+                        ("media", json!({ "ok": false })),
+                    ]),
+                    Ok(r) => {
+                        if !user_named && !r.title.is_empty() {
+                            let ext = if text("quality") == "audio" {
+                                ".mp3"
+                            } else {
+                                ".mp4"
+                            };
+                            let name: String = sanitize_filename(&r.title, "video")
+                                .chars()
+                                .take(120)
+                                .collect();
+                            self.patch_fields(id, |m| {
+                                m.insert("filename".into(), json!(format!("{}{}", name, ext)));
+                            });
+                        }
+                        with(vec![(
+                            "media",
+                            json!({ "ok": true, "title": r.title, "thumbnail": r.thumbnail, "duration": r.duration,
+                                "uploader": r.uploader, "site": r.site, "maxHeight": r.max_height }),
+                        )])
+                    }
+                },
+            );
+        }
+        if kind != "file" {
+            let guess = text("filename");
+            return Some(with(vec![("filenameGuess", json!(guess))]));
+        }
+        let headers: std::collections::HashMap<String, String> = m
+            .get("headers")
+            .and_then(|h| h.as_object())
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        match probe(&self.sh.client, &url, &headers).await {
+            Err(e) => Some(with(vec![("probeError", json!(e.to_string()))])),
+            Ok(info) => {
+                self.patch_fields(id, |m| {
+                    m.insert("size".into(), json!(info.size));
+                    m.insert("resumable".into(), json!(info.resumable));
+                    m.insert("mime".into(), json!(info.mime));
+                    m.insert("finalUrl".into(), json!(info.final_url));
+                    if !user_named {
+                        let name = pick_filename(
+                            &info.content_disposition,
+                            &info.final_url,
+                            &info.mime,
+                            "",
+                        );
+                        m.insert("filename".into(), json!(name));
+                    }
+                });
+                self.get(id)
+            }
+        }
     }
 
     /// Leave the confirm window; optionally start right away.

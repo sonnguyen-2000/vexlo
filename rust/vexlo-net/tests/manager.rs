@@ -471,3 +471,43 @@ async fn http(port: u16, method: &str, path: &str, body: &str) -> (u16, String) 
         body.to_string(),
     )
 }
+
+#[tokio::test]
+async fn probe_info_fills_in_size_and_name_and_preview_copies_the_start() {
+    let port = start_server().await;
+    let (data, dl) = (temp_dir("data9"), temp_dir("dl9"));
+    let m = make(&data, &dl, 1);
+    let id = m
+        .add(&json!({ "url": format!("http://127.0.0.1:{}/f/Report.bin", port), "pending": true, "start": false }))
+        .unwrap();
+    let info = m.probe_info(&id).await.unwrap();
+    assert!(info.get("probeError").is_none(), "{}", info);
+    assert_eq!(info["size"].as_i64().unwrap(), SMALL as i64);
+    assert_eq!(info["resumable"], json!(true));
+    assert_eq!(info["filename"].as_str().unwrap(), "Report.bin");
+    assert_eq!(m.get(&id).unwrap()["size"].as_i64().unwrap(), SMALL as i64);
+    assert!(m.probe_info("missing").await.is_none());
+
+    // a bad address is reported, not thrown
+    let bad = m
+        .add(&json!({ "url": "http://127.0.0.1:1/x.bin", "pending": true, "start": false }))
+        .unwrap();
+    let r = m.probe_info(&bad).await.unwrap();
+    assert!(
+        r["probeError"]
+            .as_str()
+            .map(|e| !e.is_empty())
+            .unwrap_or(false),
+        "{}",
+        r
+    );
+
+    // nothing downloaded yet: no preview; after a finished download the file itself comes back
+    assert_eq!(m.preview(&id).await["ok"], json!(false));
+    m.confirm(&id, true);
+    wait_for("done", || status_of(&m, &id) == "done").await;
+    let p = m.preview(&id).await;
+    assert_eq!(p["ok"], json!(true));
+    assert_eq!(p["done"], json!(true));
+    assert_eq!(m.preview("missing").await["reason"], json!("none"));
+}

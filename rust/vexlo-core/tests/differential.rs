@@ -671,3 +671,138 @@ fn sanitize_headers_matches_js() {
     }
     report(bad);
 }
+
+#[test]
+fn archive_names_match_js() {
+    use vexlo_core::archive::{extract_dir_in, is_archive};
+    let mut bad = vec![];
+    for r in rows("arch") {
+        let name = unhex(&r[0]);
+        check("arch", if is_archive(&name) { "1" } else { "0" }, &r[1], &name, &mut bad);
+        let dir = extract_dir_in(&name, std::path::Path::new("/nonexistent-vexlo-dir"));
+        let base = dir.file_name().unwrap().to_string_lossy().to_string();
+        check("archdir", &base, &unhex(&r[2]), &name, &mut bad);
+    }
+    report(bad);
+}
+
+fn cmd_text(c: &Option<vexlo_core::archive::Cmd>) -> String {
+    match c { None => "-".into(), Some(c) => format!("{}|{}|{}", c.name, c.exe, c.args.join("\u{1}")) }
+}
+
+fn parse_json_obj(text: &str) -> std::collections::HashMap<String, String> {
+    // {"k":"v",...} with only plain strings (the fixture writer escapes with JSON rules, so decode the few escapes it can produce)
+    let mut m = std::collections::HashMap::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let mut strs: Vec<String> = vec![];
+    while i < chars.len() {
+        if chars[i] == '"' {
+            let mut s = String::new();
+            i += 1;
+            while chars[i] != '"' {
+                if chars[i] == '\\' {
+                    i += 1;
+                    match chars[i] { 'n' => s.push('\n'), 'r' => s.push('\r'), 't' => s.push('\t'), '\\' => s.push('\\'), '"' => s.push('"'), '/' => s.push('/'), c => s.push(c) }
+                } else { s.push(chars[i]); }
+                i += 1;
+            }
+            strs.push(s);
+        }
+        i += 1;
+    }
+    for p in strs.chunks(2) { if p.len() == 2 { m.insert(p[0].clone(), p[1].clone()); } }
+    m
+}
+
+fn parse_json_list(text: &str) -> std::collections::HashSet<String> {
+    let mut v = std::collections::HashSet::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '"' {
+            let mut s = String::new();
+            i += 1;
+            while chars[i] != '"' {
+                if chars[i] == '\\' { i += 1; s.push(chars[i]); } else { s.push(chars[i]); }
+                i += 1;
+            }
+            v.insert(s);
+        }
+        i += 1;
+    }
+    v
+}
+
+#[test]
+fn archive_commands_match_js() {
+    use vexlo_core::archive::{entries_command, extract_commands, list_command, Machine};
+    let mut bad = vec![];
+    for r in rows("archcmd") {
+        let f: Vec<String> = r[0].split(' ').map(|p| unhex(p)).collect();
+        let env = parse_json_obj(&f[1]);
+        let have = parse_json_list(&f[2]);
+        let exists = |p: &str| have.contains(p);
+        let m = Machine { windows: f[0] == "win32", env: &env, exists: &exists, tool_dir: &f[3] };
+        let (file, dest) = (&f[5], &f[6]);
+        let e = extract_commands(file, dest, &m, &f[4]);
+        let e = if e.is_empty() { "-".to_string() } else { e.iter().map(|c| cmd_text(&Some(c.clone()))).collect::<Vec<_>>().join(";") };
+        let got = [e, cmd_text(&list_command(file, &m, &f[4])), cmd_text(&entries_command(file, &m, &f[4]))].join("\n");
+        check("archcmd", &got, &unhex(&r[1]), &f.join(" | "), &mut bad);
+    }
+    report(bad);
+}
+
+#[test]
+fn archive_listing_matches_js() {
+    use vexlo_core::archive::{parse_listed_entries, parse_listed_total};
+    let mut bad = vec![];
+    for r in rows("archparse") {
+        let text = unhex(&r[1]);
+        let e = parse_listed_entries(&r[0], &text);
+        let got = if e.is_empty() { "-".to_string() } else { e.iter().map(|e| format!("{}|{}|{}|{}", e.name, e.size, e.dir as u8, e.encrypted as u8)).collect::<Vec<_>>().join(";") };
+        check("archentries", &got, &unhex(&r[2]), &text, &mut bad);
+        check("archtotal", &parse_listed_total(&r[0], &text).to_string(), &r[3], &text, &mut bad);
+    }
+    report(bad);
+}
+
+#[test]
+fn archive_failure_reason_matches_js() {
+    use vexlo_core::archive::{explain_extract_failure, Attempt, Code};
+    let mut bad = vec![];
+    for r in rows("archfail") {
+        let at: Vec<Attempt> = r[0].split(';').map(|p| {
+            let f: Vec<&str> = p.split(',').collect();
+            let code = if let Some(n) = f[1].strip_prefix('n') { Code::Num(n.parse().unwrap()) } else { Code::Other };
+            Attempt { name: f[0].to_string(), code, msg: if f.len() > 2 { unhex(f[2]) } else { String::new() } }
+        }).collect();
+        check("archfail", explain_extract_failure(&at), &r[1], &r[0], &mut bad);
+    }
+    report(bad);
+}
+
+#[test]
+fn page_links_match_js() {
+    use vexlo_core::grab::extract_page_links;
+    let mut bad = vec![];
+    for r in rows("grab") {
+        let (html, base) = (unhex(&r[0]), unhex(&r[1]));
+        let links = extract_page_links(&html, &base);
+        let got = if links.is_empty() { "-".to_string() } else {
+            links.iter().map(|l| [l.url.as_str(), &l.name, &l.text, &l.kind, &l.tag, if l.page { "1" } else { "0" }].iter().map(|s| hx(s)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";")
+        };
+        check("grab", &got, &r[2], &format!("{} @ {}", html, base), &mut bad);
+    }
+    report(bad);
+}
+
+#[test]
+fn link_types_titles_and_clipboard_match_js() {
+    use vexlo_core::grab::{download_link_in, link_type, page_title};
+    let mut bad = vec![];
+    for r in rows("grabtype") { let u = unhex(&r[0]); check("grabtype", &link_type(&u), &r[1], &u, &mut bad); }
+    for r in rows("grabtitle") { let h = unhex(&r[0]); check("grabtitle", &page_title(&h), &unhex(&r[1]), &h, &mut bad); }
+    for r in rows("dllink") { let t = unhex(&r[0]); check("dllink", &download_link_in(&t), &unhex(&r[1]), &t, &mut bad); }
+    report(bad);
+}

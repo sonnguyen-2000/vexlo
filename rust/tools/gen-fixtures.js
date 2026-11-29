@@ -28,7 +28,7 @@ const pick = (a) => a[Math.floor(rnd() * a.length)];
 const POOL = ['a', 'B', 'z', '0', '9', ' ', ' ', '.', '.', '-', '_', '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\t', '\n', 'é', 'ü', 'ệ', 'Ă', '日', '本', '\u00a0', '\u3000', '\ufffd', '\ufeff', '%', '%20', '%C3%A9', '%zz', '%E6%97%A5', ';', '=', "'", 'file', 'CON', 'nul', 'com1', 'LPT9', '.mp4', '.exe', '.zip', 'x'.repeat(40)];
 const randomString = (n) => { let s = ''; const k = 1 + Math.floor(rnd() * n); for (let i = 0; i < k; i++) { s += pick(POOL); } return s; };
 
-const out = { sanitize: [], cd: [], url: [], mime: [], web: [], pick: [], cat: [], plan: [], retry: [], sched: [], meter: [], classify: [], probe: [], proxy: [], bypass: [], urljoin: [], hls: [], variant: [], dash: [], dur: [], ytmedia: [], ytfmt: [], ytprog: [], yterr: [], tomin: [], dsched: [], limit: [], dupes: [], ytinfo: [], qkind: [], queue: [], limits: [], stats: [], api: [], apihdr: [], apicim: [] };
+const out = { sanitize: [], cd: [], url: [], mime: [], web: [], pick: [], cat: [], plan: [], retry: [], sched: [], meter: [], classify: [], probe: [], proxy: [], bypass: [], urljoin: [], hls: [], variant: [], dash: [], dur: [], ytmedia: [], ytfmt: [], ytprog: [], yterr: [], tomin: [], dsched: [], limit: [], dupes: [], ytinfo: [], qkind: [], queue: [], limits: [], stats: [], api: [], apihdr: [], apicim: [], arch: [], archcmd: [], archparse: [], archfail: [], grab: [], grabtype: [], grabtitle: [], dllink: [] };
 
 const sanitizeCases = ['', ' ', '...', 'a.b.c', 'CON', 'con.txt', 'com1', 'LPT1.log', 'COM0', 'a'.repeat(300) + '.mp4', '日本語'.repeat(80) + '.zip', 'x'.repeat(179) + '.verylongextension1234567890', 'file name . ', '  .hidden', 'a\u00a0\u00a0b', 'a:b*c?d"e<f>g|h', 'tab\there', '\ufffdabc\ufffd', '😀'.repeat(100) + '.mp4', '..a..', 'name.'];
 for (let i = 0; i < 400; i++) { sanitizeCases.push(randomString(12)); }
@@ -535,9 +535,94 @@ async function apiFixtures() {
   for (const odd of [null, undefined, 'x', 5, []]) { out.apihdr.push([`odd:${odd === null ? 'null' : typeof odd}`, Object.keys(sanitizeHeaders(odd)).length === 0 ? '-' : 'x']); }
 }
 
+
+function archiveFixtures() {
+  const names = ['a.zip', 'A.ZIP', 'x.tar.gz', 'x.TAR.BZ2', 'dir/y.7z', 'dir/z.rar', '.zip', 'zip', 'a.zip.txt', 'a.b.tar.xz', 'file.gz', 'noext', 'a.tgz', 'we ird?.txz', 'x.tar', 'x.tar.tar', 'é.zip', 'C:/p/q.tar.gz', '', 'a.7z.zip', 'CON.zip', '..zip', 'a..tar.gz'];
+  for (const n of names) {
+    out.arch.push([hex(n), util.isArchive(n) ? '1' : '0', hex(require('path').basename(util.extractDirIn(n, '/nonexistent-vexlo-dir')))]);
+  }
+  const roots = ['C:\\Program Files', 'C:\\Program Files (x86)', 'D:\\Apps', 'E:\\tools\\'];
+  const rels = ['WinRAR\\UnRAR.exe', 'WinRAR\\WinRAR.exe', '7-Zip\\7z.exe'];
+  const files = ['C:\\dl\\a.rar', 'C:\\dl\\b.7z', 'C:\\dl\\c.zip', 'C:\\dl\\d.tar.gz', 'D:\\x y\\e.RAR', 'C:\\dl\\noext'];
+  const dests = ['C:\\out\\a', 'C:\\out\\a\\', 'D:\\o'];
+  for (let i = 0; i < 400; i++) {
+    const platform = rnd() < 0.8 ? 'win32' : 'linux';
+    const env = {};
+    if (rnd() < 0.7) { env.ProgramFiles = pick(roots); }
+    if (rnd() < 0.5) { env['ProgramFiles(x86)'] = pick(roots); }
+    if (rnd() < 0.3) { env.ProgramW6432 = pick(roots); }
+    if (rnd() < 0.6) { env.SystemRoot = pick(['C:\\Windows', 'D:\\Win\\']); }
+    const have = new Set();
+    for (const r of [...Object.values(env), 'C:\\Program Files', 'C:\\Program Files (x86)']) { for (const rel of rels) { if (rnd() < 0.3) { have.add(require('path').win32.join(r, rel)); } } }
+    const toolDir = rnd() < 0.3 ? pick(['E:\\portable', 'E:\\portable\\']) : '';
+    if (toolDir) { for (const rel of rels) { if (rnd() < 0.4) { have.add(require('path').win32.join(toolDir, require('path').win32.basename(rel))); } } }
+    const password = rnd() < 0.3 ? pick(['pw', 'p w', 'x$1']) : '';
+    const file = pick(files); const dest = pick(dests);
+    const opts = { platform, env, exists: (f) => have.has(f), password, toolDir };
+    const cn = (c) => (c ? `${c.name}|${c.exe}|${c.args.join('\u0001')}` : '-');
+    const res = [util.extractCommands(file, dest, opts).map(cn).join(';') || '-', cn(util.listCommand(file, opts)), cn(util.entriesCommand(file, opts))].join('\n');
+    const enc = [platform, JSON.stringify(env), JSON.stringify([...have]), toolDir, password, file, dest].map(hex).join(' ');
+    out.archcmd.push([enc, hex(res)]);
+  }
+  const rar = ['\n', 'UNRAR 6.02 freeware\n\nArchive: a.rar\nDetails: RAR 5\n\n        Name: dir/one.txt\n        Type: File\n        Size: 120\n Packed size: 80\n       Flags: encrypted\n\n        Name: dir\n        Type: Directory\n        Size: 0\n\n        Name: two.bin\n        Type: File\n        Size: 5000\n\n'];
+  const sevenHead = '7-Zip 23.01\n\nScanning the drive for archives:\n1 file, 900 bytes (1 KiB)\n\nListing archive: a.7z\n\n--\nPath = a.7z\nType = 7z\nPhysical Size = 900\nSize = 77\n\n----------\n';
+  const sevenBlocks = ['Path = docs\nFolder = +\nSize = 0\nPacked Size = 0\n\n', 'Path = docs/a.txt\nFolder = -\nSize = 1234\nEncrypted = +\n\n', 'Path = b b.bin\nSize = 99\nFolder = -\nEncrypted = -\n\n', 'Path = c.txt\n\n'];
+  const tarLines = ['a/\n', 'a/b.txt\n', 'c.bin\n', '\n', '  d e  \n', 'x/y/\n'];
+  for (let i = 0; i < 120; i++) {
+    let tool; let text;
+    const k = i % 3;
+    if (k === 0) { tool = 'unrar'; text = rar[1].slice(0, Math.floor(rnd() * rar[1].length)) + (rnd() < 0.3 ? '\r\n' : ''); if (rnd() < 0.5) { text = rar[1]; } }
+    else if (k === 1) { tool = '7zip'; text = rnd() < 0.1 ? 'no dashes here\nSize = 5\n' : sevenHead; if (text === sevenHead) { const n = Math.floor(rnd() * 5); for (let j = 0; j < n; j++) { text += pick(sevenBlocks); } if (rnd() < 0.3) { text += 'Size = 7\n'; } } }
+    else { tool = 'tar'; text = ''; const n = Math.floor(rnd() * 6); for (let j = 0; j < n; j++) { text += pick(tarLines); } }
+    out.archparse.push([tool, hex(text), hex(util.parseListedEntries(tool, text).map((e) => `${e.name}|${e.size}|${e.dir ? 1 : 0}|${e.encrypted ? 1 : 0}`).join(';') || '-'), String(util.parseListedTotal(tool, text))]);
+  }
+  const msgs = ['', 'Wrong password', 'ENCRYPTED data', 'No space left on device', 'CRC failed', 'Data Error in file', 'Unrecognized archive format', 'is not RAR archive', 'cannot find the file', 'No such file or directory', 'something odd', 'Unexpected end of archive', 'Not supported method'];
+  for (let i = 0; i < 300; i++) {
+    const n = 1 + Math.floor(rnd() * 3); const at = [];
+    for (let j = 0; j < n; j++) { at.push({ name: pick(['tar', 'unrar', '7zip', 'winrar']), code: pick([0, 1, 2, 3, 5, 11, 255, 'ENOENT', -1]), msg: pick(msgs) }); }
+    out.archfail.push([at.map((a) => [a.name, typeof a.code === 'number' ? 'n' + a.code : 's' + a.code, hex(a.msg)].join(',')).join(';'), util.explainExtractFailure(at)]);
+  }
+}
+
+function grabFixtures() {
+  const grab = require('../../src/core/grab');
+  const frags = [
+    '<a href="/file.zip">Download &amp; save</a>', "<a href='a/b.pdf'>  Spaced \n text <b>bold</b> </a>", '<a href=plain.mp4>bare</a>', '<A HREF="UP.MP3">Caps</A>',
+    '<a href="#top">top</a>', '<a href="javascript:void(0)">js</a>', '<a href="mailto:x@y.z">mail</a>', '<a href="https://other.org/x/y.exe?dl=1#frag">abs</a>',
+    '<a href="//cdn.x.com/p.7z">proto</a>', '<a href="page.html">page</a>', '<a href="/folder/">folder</a>', '<a href="/s.php?id=3">php</a>', '<a href="">empty</a>', '<a name="x">no href</a>',
+    '<a class="b" href="/dup.zip">first</a><a href="/dup.zip">second</a>', '<a href="/dup2.zip"></a><a href="/dup2.zip">later text</a>', '<a href="/x.zip">unclosed',
+    '<a href="/q.jpg?x=1&amp;y=2">img link</a>', '<a data-href="/no.zip" href="/yes.zip">attrs</a>', '<a href="&#47;ent.zip">entity</a>', '<a href="/é ü.zip">unicode</a>',
+    '<a href="ftp://x/y.zip">ftp</a>', '<a href="/a.zip" title="x>y">gt</a>', '<a\nhref="/nl.zip">nl</a>', '<a href="/long.zip">' + 'word '.repeat(60) + '</a>', '<a href="/emoji.zip">😀'.repeat(1) + '😀'.repeat(70) + '</a>',
+    '<img src="/i/a.png">', '<img data-src="/i/lazy.webp" src="">', '<IMG SRC=x.gif>', '<img srcset="s1.jpg 1x, s2.jpg 2x,  s3.jpg 480w">', '<img data-original="/o.jpeg">', '<img src="data:image/png;base64,AAA">',
+    '<video src="/v.mp4" poster="/p.jpg"></video>', '<video poster="/only.png"><source src="/s.webm" type="video/webm"></video>', '<audio src="/a.mp3"></audio>', '<embed src="/e.pdf">', '<track src="/t.vtt">',
+    '<source srcset="/r1.avif 1x, /r2.avif 2x">', '<img src="/unterminated.png"', '<imgx src="/no.png">', '<img src=\'/sq.png\' alt=\'a>b\'>', '<img src="/open.png>', '<script>var a="<a href=\'/inscript.zip\'>x</a>";</script>',
+    '<!-- <a href="/comment.zip">c</a> -->', '<p>text &lt;b&gt; &#65; &#x42; &bogus; &#0; &#xD800; &#1114112;</p>',
+  ];
+  const bases = ['https://example.com/dir/page.html', 'http://h.org:8080/a/b/', 'https://example.com', 'not a url', 'https://example.com/x/index.php?id=1#top'];
+  const heads = ['', '<base href="https://cdn.example.net/assets/">', "<base href='/rooted/'>", '<base target="_blank">', '<base href="rel/dir/" target="x">', '<BASE HREF="https://U.example/">', '<base href=unquoted/>', '<base href="">'];
+  for (let i = 0; i < 260; i++) {
+    let html = pick(heads);
+    const n = 1 + Math.floor(rnd() * 8);
+    for (let j = 0; j < n; j++) { html += pick(['', '\n', ' ', '<div>', '</div>']) + pick(frags); }
+    const base = i < 12 ? bases[i % bases.length] : pick(bases);
+    const res = grab.extractPageLinks(html, base).map((l) => [l.url, l.name, l.text, l.type, l.tag, l.page ? 1 : 0].map(hex).join(',')).join(';') || '-';
+    out.grab.push([hex(html), hex(base), res]);
+  }
+  const urls = ['https://a/b.jpg', 'https://a/b.JPEG?x=1', 'https://a/b.zip#f', 'https://a/b', 'https://a/b.c.d.mp4', 'https://a/x.toolongext', 'https://a/x.jpg#frag?x', 'https://a/dir.v1/file', 'https://a/x.svg', 'https://a/x.m3u8?t=1', 'https://a/x.MP3', 'https://a/page.html', 'https://a/x.exe', 'https://a/x.avif?', 'https://a/.hidden', 'x.png', 'https://a/%E6%97%A5.pdf', 'https://a/a.tar.gz', 'https://a/a.12345678'];
+  for (const u of urls) { out.grabtype.push([hex(u), grab.linkType(u)]); }
+  const titles = ['<title>Hi &amp; bye</title>', '<TITLE lang="en">  A \n B  </TITLE>', '<title></title>', 'no title', '<title>unclosed', '<titlex>odd</title>', '<head><title>' + 'x'.repeat(200) + '</title></head>', '<title>😀' + '😀'.repeat(80) + '</title>', '<title>one</title><title>two</title>', '<title\n>nl</title>'];
+  for (const t of titles) { out.grabtitle.push([hex(t), hex(grab.pageTitle(t))]); }
+  const ents = ['&amp;', '&AMP;', '&#65;', '&#x41;', '&#X41;', '&#xzz;', '&#;', '&#x;', '&#1a;', '&#a;', '&amp', 'a &lt; b &gt; c &quot;q&quot; &apos;s&apos;', '&#128512;', '&#xD800;', '&#0;', '&#1114111;', '&#1114112;', '&#99999999999999999999;', '&&amp;', '&#38;amp;', '&nbsp;', '日&amp;本'];
+  for (const e of ents) { out.grabtitle.push([hex('<title>' + e + '</title>'), hex(grab.pageTitle('<title>' + e + '</title>'))]); }
+  const clip = ['https://x.com/a.zip', ' https://x.com/a.zip \n', 'https://x.com/a.zip extra', 'https://x.com/', 'https://x.com/a.html', 'ftp://x.com/a.zip', 'x.com/a.zip', 'https://x.com/a.ZIP?x=1', 'https://x.com/a.zip#f', 'HTTPS://X.COM/a.mp4', '', 'https://x.com/' + 'a'.repeat(2100) + '.zip', 'https://x.com/%61.pdf', 'http://[bad/a.zip', 'https://x.com/a.tar.gz', 'https://x.com/a.m3u8', 'https://x.com/a.torrent'];
+  for (const c of clip) { out.dllink.push([hex(c), hex(util.downloadLinkIn(c))]); }
+}
+
 async function main() {
   await queueFixtures();
   statsFixtures();
+  archiveFixtures();
+  grabFixtures();
   await apiFixtures(); // last: it draws random numbers too, and the fixtures above must not change
   const dir = path.join(__dirname, '..', 'vexlo-core', 'tests', 'fixtures');
   fs.mkdirSync(dir, { recursive: true });
