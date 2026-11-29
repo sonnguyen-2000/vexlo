@@ -2,6 +2,7 @@
 //! (`window.vexlo.*`) to the Rust engine. The engine itself lives in `vexlo-net`; nothing here moves bytes.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod external;
 mod ipc;
 
 use serde_json::{json, Map, Value};
@@ -14,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager as _, RunEvent, WebviewUrl, WebviewWindo
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
 use vexlo_net::api::ApiServer;
 use vexlo_net::client::{build_client, ClientConfig};
-use vexlo_net::manager::{AppHooks, Manager, ManagerApi, ManagerConfig};
+use vexlo_net::manager::{Manager, ManagerConfig};
 use vexlo_net::settings;
 use vexlo_net::store::{atomic_write, StatsStore};
 use vexlo_net::ytdlp::MediaConfig;
@@ -34,6 +35,7 @@ pub struct Core {
     /// speed limit (KB/s) handed to the engine last, -1 = never
     pub applied_limit: AtomicI64,
     pub sched: Mutex<vexlo_core::schedule::State>,
+    pub confirms: Mutex<std::collections::HashMap<String, external::Confirm>>,
 }
 
 pub fn now_ms() -> i64 {
@@ -51,6 +53,17 @@ impl Core {
 
     pub fn setting_i64(&self, k: &str) -> i64 {
         self.settings.lock().unwrap().get(k).and_then(|v| v.as_i64()).unwrap_or(0)
+    }
+
+    /// Merge changed values into the settings and bring them into range; returns the new settings.
+    pub fn patch_settings(&self, patch: Map<String, Value>) -> Map<String, Value> {
+        let mut g = self.settings.lock().unwrap();
+        for (k, v) in patch {
+            g.insert(k, v);
+        }
+        let c = settings::clamp(&g, &settings::random_token);
+        *g = c.clone();
+        c
     }
 
     pub fn save_settings(&self) {
@@ -258,19 +271,7 @@ pub async fn start_api(core: &Arc<Core>, app: &AppHandle) {
         old.close().await;
     }
     let (port, token) = (core.setting_i64("port") as u16, core.setting_str("token"));
-    let hooks_core = core.clone();
-    let app2 = app.clone();
-    let backend = Arc::new(ManagerApi {
-        manager: core.manager.clone(),
-        hooks: AppHooks {
-            settings: Box::new(move || {
-                let s = hooks_core.settings.lock().unwrap();
-                json!({ "confirm": s.get("confirm").cloned().unwrap_or(json!(true)), "downloadDir": s.get("downloadDir").cloned().unwrap_or(json!("")) })
-            }),
-            refresh_pending: Box::new(|| json!([])),
-            show_window: Box::new(move || show_main(&app2)),
-        },
-    });
+    let backend = Arc::new(external::AppBackend { core: core.clone(), app: app.clone() });
     match vexlo_net::api::serve(backend, port, &token, VERSION).await {
         Ok(server) => {
             *core.api_error.lock().unwrap() = String::new();
@@ -358,6 +359,7 @@ fn main() {
                     quitting: AtomicBool::new(false),
                     applied_limit: AtomicI64::new(-1),
                     sched: Mutex::new(Default::default()),
+                    confirms: Mutex::new(Default::default()),
                 })
             });
             app.manage(core.clone());

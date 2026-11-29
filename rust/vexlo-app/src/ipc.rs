@@ -4,12 +4,13 @@ use crate::{now_ms, Core, VERSION};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use vexlo_core::category::{category_of, folder_for};
 use vexlo_core::queue::detect_kind;
+use vexlo_core::util::unique_path;
 use vexlo_net::settings;
 
 fn ids(v: Option<&Value>) -> Vec<String> {
@@ -20,7 +21,7 @@ fn ids(v: Option<&Value>) -> Vec<String> {
     }
 }
 
-fn text(v: &Value, k: &str) -> String {
+pub fn text(v: &Value, k: &str) -> String {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
 
@@ -44,7 +45,7 @@ pub fn record_done(core: &Core, s: &Value) {
     let _ = st.save();
 }
 
-fn category_dir(core: &Core, name_or_url: &str, kind: &str) -> String {
+pub fn category_dir(core: &Core, name_or_url: &str, kind: &str) -> String {
     let base = core.setting_str("downloadDir");
     if core.setting_bool("categorize") {
         folder_for(Path::new(&base), name_or_url, kind).to_string_lossy().to_string()
@@ -53,7 +54,7 @@ fn category_dir(core: &Core, name_or_url: &str, kind: &str) -> String {
     }
 }
 
-fn task_field(core: &Core, id: &str, k: &str) -> String {
+pub fn task_field(core: &Core, id: &str, k: &str) -> String {
     core.manager.get(id).map(|t| text(&t, k)).unwrap_or_default()
 }
 
@@ -75,7 +76,7 @@ fn stats_json(core: &Core) -> Value {
 }
 
 #[tauri::command]
-pub async fn ipc(app: AppHandle, state: State<'_, Arc<Core>>, channel: String, args: Vec<Value>) -> Result<Value, String> {
+pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Core>>, channel: String, args: Vec<Value>) -> Result<Value, String> {
     let core: Arc<Core> = state.inner().clone();
     let a = |i: usize| args.get(i);
     let vi = core.lang() == "vi";
@@ -205,15 +206,7 @@ pub async fn ipc(app: AppHandle, state: State<'_, Arc<Core>>, channel: String, a
         "settings:set" => {
             let patch = a(0).and_then(|p| p.as_object()).cloned().unwrap_or_default();
             let (old_port, old_token) = (core.setting_i64("port"), core.setting_str("token"));
-            let now = {
-                let mut g = core.settings.lock().unwrap();
-                for (k, v) in patch {
-                    g.insert(k, v);
-                }
-                let c = settings::clamp(&g, &settings::random_token);
-                *g = c.clone();
-                c
-            };
+            let now = core.patch_settings(patch);
             core.save_settings();
             core.apply_settings(&app);
             if old_port != core.setting_i64("port") || old_token != core.setting_str("token") {
@@ -250,7 +243,85 @@ pub async fn ipc(app: AppHandle, state: State<'_, Arc<Core>>, channel: String, a
             let _ = st.save();
             Ok(json!(true))
         }
-        "confirm:resize" => Ok(Value::Null),
+        "confirm:get" => {
+            let label = window.label().to_string();
+            let (id, replaced, info) = match core.confirms.lock().unwrap().get(&label) {
+                Some(c) => (c.id.clone(), c.replaced, c.info.clone()),
+                None => return Ok(Value::Null),
+            };
+            if let Some(i) = info {
+                return Ok(i);
+            }
+            let mut snap = match core.manager.get(&id) {
+                Some(t) => t,
+                None => return Ok(Value::Null),
+            };
+            if let Some(o) = snap.as_object_mut() {
+                let dir = o.get("dir").cloned().unwrap_or(json!(""));
+                o.insert("suggestedDir".into(), dir);
+                o.insert("probing".into(), json!(true));
+                o.insert("replaced".into(), json!(replaced));
+            }
+            Ok(snap)
+        }
+        "confirm:check" => {
+            let o = a(0).cloned().unwrap_or(Value::Null);
+            let (name, dir) = (text(&o, "filename"), text(&o, "dir"));
+            if name.is_empty() || dir.is_empty() || !Path::new(&dir).join(&name).exists() {
+                return Ok(json!(""));
+            }
+            let alt = unique_path(Path::new(&dir), &name, &Default::default());
+            let alt = alt.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            Ok(json!(if vi {
+                format!("Tệp \"{}\" đã có trong thư mục này. Bản mới sẽ được lưu thành \"{}\".", name, alt)
+            } else {
+                format!("The file \"{}\" already exists in this folder. The new one will be saved as \"{}\".", name, alt)
+            }))
+        }
+        "confirm:resolve" => {
+            let label = window.label().to_string();
+            let id = match core.confirms.lock().unwrap().get_mut(&label) {
+                Some(c) => {
+                    c.done = true;
+                    c.id.clone()
+                }
+                None => return Ok(json!(false)),
+            };
+            let res = a(0).cloned().unwrap_or(Value::Null);
+            let action = text(&res, "action");
+            if action == "cancel" {
+                core.manager.remove(&id, false).await;
+            } else {
+                let mut patch = Map::new();
+                for k in ["filename", "dir", "quality", "connections"] {
+                    if let Some(v) = res.get(k) {
+                        patch.insert(k.to_string(), v.clone());
+                    }
+                }
+                core.manager.update(&id, &Value::Object(patch));
+                core.manager.confirm(&id, action == "start");
+            }
+            if res.get("dontAsk") == Some(&json!(true)) {
+                let mut p = Map::new();
+                p.insert("confirm".into(), json!(false));
+                let now = core.patch_settings(p);
+                core.save_settings();
+                let _ = app.emit("settings:changed", Value::Object(now));
+            }
+            let _ = window.close();
+            Ok(json!(true))
+        }
+        "confirm:resize" => {
+            let h = a(0).and_then(|h| h.as_f64()).unwrap_or(260.0).clamp(200.0, 720.0);
+            if window.label().starts_with("confirm-") {
+                let _ = window.set_size(tauri::LogicalSize::new(440.0, h));
+                if !window.is_visible().unwrap_or(true) {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            Ok(Value::Null)
+        }
         other => Err(format!("{} ({})", if vi { "Chức năng này chưa có trong bản Rust" } else { "Not available in the Rust build yet" }, other)),
     }
 }

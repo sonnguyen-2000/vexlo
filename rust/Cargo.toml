@@ -2,3 +2,8 @@
 resolver = "2"
 members = ["vexlo-core", "vexlo-net", "vexlo-host"]
 exclude = ["vexlo-app"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

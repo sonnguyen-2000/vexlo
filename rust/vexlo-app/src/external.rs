@@ -1,0 +1,214 @@
+//! Downloads that come from the browser extension: duplicate check, then either start at once or show the
+//! confirmation window (port of `handleExternalAdd` / `openConfirm` of `src/main/main.js`).
+//! Not ported yet: "refresh link" (the extension re-captures a page for an expired link) and the progress window.
+use crate::ipc::{category_dir, task_field, text};
+use crate::{show_main, Core, BRIDGE};
+use futures_util::future::BoxFuture;
+use serde_json::{json, Map, Value};
+use std::path::Path;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager as _, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tokio::sync::broadcast;
+use vexlo_core::dupes::{find_duplicate, Duplicate, Query, Task};
+use vexlo_core::queue::detect_kind;
+use vexlo_net::api::ApiBackend;
+
+/// One open confirmation window.
+pub struct Confirm {
+    pub id: String,
+    pub done: bool,
+    pub replaced: bool,
+    /// what the probe found, kept so a page that was slow to start still gets it
+    pub info: Option<Value>,
+}
+
+pub struct AppBackend {
+    pub core: Arc<Core>,
+    pub app: AppHandle,
+}
+
+fn dup_task(t: &Value) -> Task {
+    let meta = t.get("meta").cloned().unwrap_or(Value::Null);
+    Task {
+        id: text(t, "id"),
+        url: text(t, "url"),
+        filename: text(t, "filename"),
+        path: text(t, "path"),
+        status: text(t, "status"),
+        pending: t.get("pending").and_then(|p| p.as_bool()).unwrap_or(false),
+        kind: t.get("kind").and_then(|k| k.as_str()).map(|k| k.to_string()),
+        page: text(&meta, "page"),
+        title: text(&meta, "title"),
+    }
+}
+
+impl AppBackend {
+    fn add_one(&self, it: &Value, ask: bool) -> Result<String, String> {
+        let core = &self.core;
+        let url = text(it, "url");
+        let kind = detect_kind(&url, &text(it, "kind"));
+        let meta = it.get("meta").cloned().unwrap_or(Value::Null);
+        let page = if !text(&meta, "page").is_empty() { text(&meta, "page") } else { text(it, "page") };
+        let given_name = text(it, "filename");
+        let dir = category_dir(core, if given_name.is_empty() { &url } else { &given_name }, kind);
+        let tasks: Vec<Task> = core.manager.list().iter().map(dup_task).collect();
+        let q = Query { url: url.clone(), filename: given_name.clone(), dir: dir.clone(), page, title: text(&meta, "title"), kind: Some(kind.to_string()) };
+        let dup = find_duplicate(&tasks, &q, &|p| Path::new(p).exists(), "");
+        if let Some(Duplicate::Active { task }) = &dup {
+            return Ok(task.clone()); // already in the list: never download twice
+        }
+        let replaced = matches!(dup, Some(Duplicate::Error { .. }));
+        let filename = if !given_name.is_empty() {
+            given_name
+        } else if let Some(Duplicate::Error { task }) = &dup {
+            task_field(core, task, "filename") // failed before: keep the plain name
+        } else {
+            String::new()
+        };
+        let mut item: Map<String, Value> = it.as_object().cloned().unwrap_or_default();
+        item.remove("filename");
+        if !filename.is_empty() {
+            item.insert("filename".into(), json!(filename));
+        }
+        let auto = core.setting_bool("categorize") && filename.is_empty();
+        item.insert("dir".into(), json!(dir));
+        item.insert("autoBase".into(), json!(if auto { core.setting_str("downloadDir") } else { String::new() }));
+        item.insert("connections".into(), json!(core.setting_i64("connections")));
+        item.insert("start".into(), json!(!ask));
+        item.insert("pending".into(), json!(ask));
+        let id = core.manager.add(&Value::Object(item))?;
+        if ask {
+            open_confirm(&self.app, core, &id, replaced);
+        }
+        Ok(id)
+    }
+}
+
+impl ApiBackend for AppBackend {
+    fn list(&self) -> Vec<Value> {
+        self.core.manager.list()
+    }
+
+    fn exists(&self, id: &str) -> bool {
+        self.core.manager.exists(id)
+    }
+
+    fn add(&self, items: Vec<Value>, _show: bool) -> Result<Vec<Value>, String> {
+        let ask = self.core.setting_bool("confirm") && items.len() <= 3;
+        let mut ids = vec![];
+        for it in &items {
+            ids.push(json!(self.add_one(it, ask)?));
+        }
+        Ok(ids)
+    }
+
+    fn pause(&self, id: &str) -> BoxFuture<'static, ()> {
+        let (m, id) = (self.core.manager.clone(), id.to_string());
+        Box::pin(async move { m.pause(&id).await })
+    }
+
+    fn resume(&self, id: &str) {
+        self.core.manager.resume(id);
+    }
+
+    fn remove(&self, id: &str, delete_file: bool) -> BoxFuture<'static, ()> {
+        let (m, id) = (self.core.manager.clone(), id.to_string());
+        Box::pin(async move { m.remove(&id, delete_file).await })
+    }
+
+    fn settings(&self) -> Value {
+        json!({ "confirm": self.core.setting_bool("confirm") })
+    }
+
+    fn refresh_pending(&self) -> Value {
+        json!([])
+    }
+
+    fn show_window(&self) {
+        show_main(&self.app);
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<(String, Value)> {
+        self.core.manager.subscribe()
+    }
+}
+
+/// The small "download information" window. Closing it without choosing cancels the download.
+pub fn open_confirm(app: &AppHandle, core: &Arc<Core>, id: &str, replaced: bool) {
+    let label = format!("confirm-{}", id);
+    let lang = core.lang();
+    core.confirms.lock().unwrap().insert(label.clone(), Confirm { id: id.to_string(), done: false, replaced, info: None });
+    let url = WebviewUrl::App(format!("confirm.html?lang={}", lang).into());
+    let built = WebviewWindowBuilder::new(app, &label, url)
+        .title(if lang == "vi" { "Thông tin tải xuống" } else { "Download information" })
+        .inner_size(440.0, 260.0)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .always_on_top(true)
+        .visible(false)
+        .initialization_script(BRIDGE)
+        .build();
+    let win = match built {
+        Ok(w) => w,
+        Err(_) => {
+            // never lose the download because the window could not be made: just start it
+            core.confirms.lock().unwrap().remove(&label);
+            core.manager.confirm(id, true);
+            return;
+        }
+    };
+    {
+        let (core, label, id) = (core.clone(), label.clone(), id.to_string());
+        win.on_window_event(move |ev| {
+            if let WindowEvent::Destroyed = ev {
+                let c = core.confirms.lock().unwrap().remove(&label);
+                if matches!(c, Some(ref c) if !c.done) {
+                    let (core, id) = (core.clone(), id.clone());
+                    tauri::async_runtime::spawn(async move { core.manager.remove(&id, false).await });
+                }
+            }
+        });
+    }
+    // show it even if the page never reports its height
+    {
+        let (app, label) = (app.clone(), label.clone());
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+            if let Some(w) = app.get_webview_window(&label) {
+                if !w.is_visible().unwrap_or(true) {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+        });
+    }
+    // ask the server about the link; the page gets the answer as an event (and by `confirm:get` if it was late)
+    let (core, app, id) = (core.clone(), app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move {
+        let mut info = match core.manager.probe_info(&id).await {
+            Some(i) => i,
+            None => return,
+        };
+        if let Some(m) = info.get_mut("media").and_then(|m| m.as_object_mut()) {
+            // the page has no content-security rules here, so the picture can be shown straight from its address
+            let thumb = m.get("thumbnail").and_then(|t| t.as_str()).unwrap_or("").to_string();
+            if !thumb.is_empty() {
+                m.insert("thumb".into(), json!(thumb));
+                m.insert("thumbnail".into(), json!(""));
+            }
+        }
+        let name = if text(&info, "filename").is_empty() { text(&info, "url") } else { text(&info, "filename") };
+        let dir = category_dir(&core, &name, &text(&info, "kind"));
+        if let Some(o) = info.as_object_mut() {
+            o.insert("suggestedDir".into(), json!(dir));
+            o.insert("replaced".into(), json!(replaced));
+        }
+        if let Some(c) = core.confirms.lock().unwrap().get_mut(&label) {
+            c.info = Some(info.clone());
+        }
+        let _ = app.emit_to(label.as_str(), "confirm:info", info.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+        let _ = app.emit_to(label.as_str(), "confirm:info", info);
+    });
+}
