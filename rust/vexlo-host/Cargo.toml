@@ -1,0 +1,10 @@
+[package]
+name = "vexlo-host"
+version = "0.1.0"
+edition = "2021"
+description = "Native-messaging helper the Vexlo browser extension starts: tells it the port and pairing code, and can start the app"
+license = "MIT"
+
+[dependencies]
+vexlo-net = { path = "../vexlo-net" }
+tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "process", "time"] }

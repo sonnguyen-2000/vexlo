@@ -6,7 +6,7 @@ mod ipc;
 
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::MenuBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -31,6 +31,9 @@ pub struct Core {
     pub api: Mutex<Option<ApiServer>>,
     pub api_error: Mutex<String>,
     pub quitting: AtomicBool,
+    /// speed limit (KB/s) handed to the engine last, -1 = never
+    pub applied_limit: AtomicI64,
+    pub sched: Mutex<vexlo_core::schedule::State>,
 }
 
 pub fn now_ms() -> i64 {
@@ -70,6 +73,72 @@ impl Core {
         }
     }
 
+    fn local_now() -> vexlo_core::schedule::LocalTime {
+        use chrono::{Datelike, Timelike};
+        let n = chrono::Local::now();
+        vexlo_core::schedule::LocalTime {
+            year: n.year(),
+            month: n.month(),
+            day: n.day(),
+            weekday: n.weekday().num_days_from_sunday(),
+            hour: n.hour(),
+            minute: n.minute(),
+        }
+    }
+
+    /// The speed limit in force now: the normal one, or the "limit during these hours" one while inside the window.
+    pub fn apply_limit(&self) {
+        let o = vexlo_core::schedule::LimitOptions {
+            limit: self.setting_i64("speedLimitKB") as f64,
+            window_enabled: self.setting_bool("limitWindowEnabled"),
+            window_from: self.setting_str("limitWindowFrom"),
+            window_to: self.setting_str("limitWindowTo"),
+            window_limit: self.setting_i64("limitWindowKB") as f64,
+        };
+        let kb = vexlo_core::schedule::effective_limit_kb(Self::local_now(), &o).max(0.0) as i64;
+        if self.applied_limit.swap(kb, Ordering::SeqCst) != kb {
+            self.manager.set_speed_limit(kb as u64 * 1024);
+        }
+    }
+
+    /// Called every 20 seconds: the limit hours, and the "start / stop downloading at" times.
+    pub async fn run_schedule(&self) {
+        self.apply_limit();
+        let sched = vexlo_core::schedule::Schedule {
+            enabled: self.setting_bool("scheduleEnabled"),
+            start: self.setting_str("scheduleStart"),
+            stop: self.setting_str("scheduleStop"),
+            days: self
+                .settings
+                .lock()
+                .unwrap()
+                .get("scheduleDays")
+                .and_then(|d| d.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_u64()).map(|x| x as u32).collect())
+                .unwrap_or_default(),
+        };
+        let acts = {
+            let mut st = self.sched.lock().unwrap();
+            vexlo_core::schedule::due_actions(Self::local_now(), Some(&sched), &mut st, 10)
+        };
+        for a in acts {
+            match a {
+                vexlo_core::schedule::Action::Start => {
+                    for t in self.manager.list() {
+                        let paused = t.get("status").and_then(|x| x.as_str()) == Some("paused");
+                        let pending = t.get("pending").and_then(|x| x.as_bool()).unwrap_or(false);
+                        if paused && !pending {
+                            if let Some(id) = t.get("id").and_then(|x| x.as_str()) {
+                                self.manager.resume(id);
+                            }
+                        }
+                    }
+                }
+                vexlo_core::schedule::Action::Stop => self.manager.pause_all().await,
+            }
+        }
+    }
+
     /// Hand the settings to the parts that use them.
     pub fn apply_settings(&self, app: &AppHandle) {
         let dir = self.setting_str("downloadDir");
@@ -78,7 +147,7 @@ impl Core {
         }
         self.manager.set_default_connections(self.setting_i64("connections").max(1) as usize);
         self.manager.set_max_concurrent(self.setting_i64("maxConcurrent") as f64);
-        self.manager.set_speed_limit((self.setting_i64("speedLimitKB").max(0) as u64) * 1024);
+        self.apply_limit();
         let cookies = self.setting_str("mediaCookies");
         let mut media = MediaConfig::default();
         media.cookies = if cookies == "none" { String::new() } else { cookies };
@@ -287,6 +356,8 @@ fn main() {
                     api: Mutex::new(None),
                     api_error: Mutex::new(String::new()),
                     quitting: AtomicBool::new(false),
+                    applied_limit: AtomicI64::new(-1),
+                    sched: Mutex::new(Default::default()),
                 })
             });
             app.manage(core.clone());
@@ -296,6 +367,15 @@ fn main() {
             {
                 let (core, handle) = (core.clone(), handle.clone());
                 tauri::async_runtime::spawn(async move { start_api(&core, &handle).await });
+            }
+            {
+                let core = core.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                        core.run_schedule().await;
+                    }
+                });
             }
             let tray_ok = build_tray(&handle).is_ok();
             let args: Vec<String> = std::env::args().collect();
