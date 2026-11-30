@@ -379,6 +379,20 @@ fn main() {
                     }
                 });
             }
+            {
+                // if the port was taken at start (another program, an old copy), keep trying until it is free
+                let (core, handle) = (core.clone(), handle.clone());
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                        let down = core.api.lock().unwrap().is_none();
+                        if down {
+                            start_api(&core, &handle).await;
+                            let _ = handle.emit("app:status", ipc::app_info(&core));
+                        }
+                    }
+                });
+            }
             let tray_ok = build_tray(&handle).is_ok();
             let args: Vec<String> = std::env::args().collect();
             let by_helper = started_hidden_by_helper(&core.data_dir);

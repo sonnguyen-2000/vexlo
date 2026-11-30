@@ -190,19 +190,24 @@ pub fn open_confirm(app: &AppHandle, core: &Arc<Core>, id: &str, replaced: bool)
             Some(i) => i,
             None => return,
         };
-        if let Some(m) = info.get_mut("media").and_then(|m| m.as_object_mut()) {
-            // the page has no content-security rules here, so the picture can be shown straight from its address
-            let thumb = m.get("thumbnail").and_then(|t| t.as_str()).unwrap_or("").to_string();
-            if !thumb.is_empty() {
-                m.insert("thumb".into(), json!(thumb));
-                m.insert("thumbnail".into(), json!(""));
-            }
-        }
         let name = if text(&info, "filename").is_empty() { text(&info, "url") } else { text(&info, "filename") };
         let dir = category_dir(&core, &name, &text(&info, "kind"));
         if let Some(o) = info.as_object_mut() {
             o.insert("suggestedDir".into(), json!(dir));
             o.insert("replaced".into(), json!(replaced));
+        }
+        if let Some(c) = core.confirms.lock().unwrap().get_mut(&label) {
+            c.info = Some(info.clone());
+        }
+        let _ = app.emit_to(label.as_str(), "confirm:info", info.clone());
+        // the page may only load its own files, so the video's picture is fetched here and handed over as data
+        let picture = info.get("media").and_then(|m| m.get("thumbnail")).and_then(|t| t.as_str()).unwrap_or("").to_string();
+        if !picture.is_empty() {
+            let thumb = core.manager.thumb_data(&picture).await;
+            if let Some(m) = info.get_mut("media").and_then(|m| m.as_object_mut()) {
+                m.insert("thumbnail".into(), json!(""));
+                m.insert("thumb".into(), json!(thumb));
+            }
         }
         if let Some(c) = core.confirms.lock().unwrap().get_mut(&label) {
             c.info = Some(info.clone());

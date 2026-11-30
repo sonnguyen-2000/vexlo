@@ -1152,6 +1152,26 @@ impl Manager {
         r.to_json()
     }
 
+    /// A video's picture as a `data:` address ("" when it cannot be had): the confirm window may not load other sites itself.
+    pub async fn thumb_data(&self, url: &str) -> String {
+        let fetch = async {
+            let res = self.sh.client.get(url).header("user-agent", "Mozilla/5.0").send().await.ok()?;
+            if !res.status().is_success() {
+                return None;
+            }
+            let ty = res.headers().get("content-type")?.to_str().ok()?.split(';').next()?.trim().to_ascii_lowercase();
+            if !["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"].contains(&ty.as_str()) {
+                return None;
+            }
+            let body = res.bytes().await.ok()?;
+            if body.is_empty() || body.len() > 1_500_000 {
+                return None;
+            }
+            Some(format!("data:{};base64,{}", ty, crate::native_host::base64(&body)))
+        };
+        tokio::time::timeout(Duration::from_secs(15), fetch).await.ok().flatten().unwrap_or_default()
+    }
+
     /// Ask the server about a pending task (name, size, resumable) so a confirm window can show real values.
     /// Never fails; returns the updated snapshot, with `probeError` when the server could not be asked.
     pub async fn probe_info(&self, id: &str) -> Option<Value> {

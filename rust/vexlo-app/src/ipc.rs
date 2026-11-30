@@ -75,6 +75,16 @@ fn stats_json(core: &Core) -> Value {
     })
 }
 
+pub fn app_info(core: &Core) -> Value {
+    json!({
+        "version": VERSION, "port": core.setting_i64("port"), "token": core.setting_str("token"),
+        "apiOk": core.api.lock().unwrap().is_some() && core.api_error.lock().unwrap().is_empty(),
+        "apiError": core.api_error.lock().unwrap().clone(), "extensionDir": "",
+        "platform": if cfg!(windows) { "win32" } else if cfg!(target_os = "macos") { "darwin" } else { "linux" },
+        "defaultDir": core.setting_str("downloadDir"), "justUpdated": null,
+    })
+}
+
 #[tauri::command]
 pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Core>>, channel: String, args: Vec<Value>) -> Result<Value, String> {
     let core: Arc<Core> = state.inner().clone();
@@ -215,13 +225,7 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
             let _ = app.emit("settings:changed", Value::Object(now.clone()));
             Ok(Value::Object(now))
         }
-        "app:info" => Ok(json!({
-            "version": VERSION, "port": core.setting_i64("port"), "token": core.setting_str("token"),
-            "apiOk": core.api.lock().unwrap().is_some() && core.api_error.lock().unwrap().is_empty(),
-            "apiError": core.api_error.lock().unwrap().clone(), "extensionDir": "",
-            "platform": if cfg!(windows) { "win32" } else if cfg!(target_os = "macos") { "darwin" } else { "linux" },
-            "defaultDir": core.setting_str("downloadDir"), "justUpdated": null,
-        })),
+        "app:info" => Ok(app_info(&core)),
         "dialog:chooseFolder" => {
             let start = a(0).and_then(|d| d.as_str()).filter(|d| !d.is_empty()).map(|d| d.to_string()).unwrap_or_else(|| core.setting_str("downloadDir"));
             let app2 = app.clone();
