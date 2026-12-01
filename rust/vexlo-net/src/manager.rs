@@ -1170,6 +1170,11 @@ impl Manager {
         r.to_json()
     }
 
+    /// The shared HTTP client (proxy and timeouts as configured).
+    pub fn client(&self) -> reqwest::Client {
+        self.sh.client.clone()
+    }
+
     /// A video's picture as a `data:` address ("" when it cannot be had): the confirm window may not load other sites itself.
     pub async fn thumb_data(&self, url: &str) -> String {
         let fetch = async {

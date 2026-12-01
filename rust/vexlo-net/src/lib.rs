@@ -8,6 +8,7 @@ pub mod error;
 pub mod fetch;
 pub mod ffmpeg;
 pub mod import;
+pub mod scan;
 pub mod segmented;
 pub mod settings;
 pub mod ytdlp;

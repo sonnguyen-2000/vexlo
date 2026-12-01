@@ -240,6 +240,45 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
             .map_err(|e| e.to_string())?;
             Ok(json!(picked.map(|p| p.to_string()).unwrap_or_default()))
         }
+        "grab:scan" => Ok(vexlo_net::scan::scan_page(&core.manager.client(), a(0).and_then(|u| u.as_str()).unwrap_or("")).await),
+        "grab:add" => {
+            let o = a(0).cloned().unwrap_or(Value::Null);
+            let page = text(&o, "page");
+            let list: Vec<Value> = o.get("items").and_then(|i| i.as_array()).map(|l| l.iter().take(1000).cloned().collect()).unwrap_or_default();
+            let (mut added, mut skipped) = (0, 0);
+            for it in list {
+                let url = text(&it, "url");
+                let low = url.to_ascii_lowercase();
+                if !(low.starts_with("http://") || low.starts_with("https://")) {
+                    skipped += 1;
+                    continue;
+                }
+                let kind = detect_kind(&url, "");
+                let dir = category_dir(&core, &url, kind);
+                let tasks: Vec<_> = core.manager.list().iter().map(crate::external::dup_task).collect();
+                let q = vexlo_core::dupes::Query { url: url.clone(), filename: String::new(), dir: dir.clone(), page: String::new(), title: String::new(), kind: Some(kind.to_string()) };
+                if let Some(vexlo_core::dupes::Duplicate::Active { .. }) = vexlo_core::dupes::find_duplicate(&tasks, &q, &|p| Path::new(p).exists(), "") {
+                    skipped += 1;
+                    continue;
+                }
+                let mut item = Map::new();
+                item.insert("url".into(), json!(url));
+                item.insert("kind".into(), json!(kind));
+                item.insert("dir".into(), json!(dir));
+                item.insert("autoBase".into(), json!(if core.setting_bool("categorize") { core.setting_str("downloadDir") } else { String::new() }));
+                item.insert("connections".into(), json!(core.setting_i64("connections")));
+                item.insert("start".into(), json!(true));
+                if !page.is_empty() {
+                    item.insert("headers".into(), json!({ "referer": page }));
+                    item.insert("meta".into(), json!({ "page": page, "referer": page }));
+                }
+                match core.manager.add(&Value::Object(item)) {
+                    Ok(_) => added += 1,
+                    Err(_) => skipped += 1,
+                }
+            }
+            Ok(json!({ "added": added, "skipped": skipped }))
+        }
         "stats:get" => Ok(stats_json(&core)),
         "stats:reset" => {
             let mut st = core.stats.lock().unwrap();

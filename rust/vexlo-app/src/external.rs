@@ -27,7 +27,7 @@ pub struct AppBackend {
     pub app: AppHandle,
 }
 
-fn dup_task(t: &Value) -> Task {
+pub fn dup_task(t: &Value) -> Task {
     let meta = t.get("meta").cloned().unwrap_or(Value::Null);
     Task {
         id: text(t, "id"),
