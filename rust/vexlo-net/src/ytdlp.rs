@@ -918,7 +918,12 @@ impl MediaDownload {
                 return Ok(Outcome::Stopped);
             }
             if r.code == Some(0) {
-                self.finish().await?;
+                if let Err(e) = self.finish().await {
+                    // say what yt-dlp itself last said: the file is missing for a reason it knows
+                    let tail: Vec<&str> = r.err.lines().filter(|l| !l.trim().is_empty()).collect();
+                    let tail: Vec<&str> = tail.iter().rev().take(3).rev().cloned().collect();
+                    return Err(if tail.is_empty() { e } else { format!("{} [yt-dlp: {}]", e, tail.join(" | ")) });
+                }
                 return Ok(Outcome::Done);
             }
             let fe = friendly_error(&r.err);
@@ -1191,6 +1196,13 @@ impl MediaDownload {
             }
         }
         if cands.is_empty() {
+            // only the separate picture / sound pieces are left: the joining step did not run
+            if names.iter().any(|n| {
+                let l = n.to_lowercase();
+                l.starts_with(&prefix) && is_stream_piece(&l)
+            }) {
+                return Err("Thiếu ffmpeg để ghép hình và tiếng.".to_string());
+            }
             return Err("yt-dlp báo xong nhưng không thấy tệp video.".to_string());
         }
         cands.sort_by(|a, b| b.1.cmp(&a.1));

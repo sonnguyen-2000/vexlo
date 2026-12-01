@@ -66,6 +66,14 @@ impl Core {
         c
     }
 
+    /// One line in `vexlo-rust.log` next to the settings (what happened at start-up, for finding problems).
+    pub fn log(&self, msg: &str) {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.data_dir.join("vexlo-rust.log")) {
+            let _ = writeln!(f, "{} {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), msg);
+        }
+    }
+
     pub fn save_settings(&self) {
         let text = serde_json::to_string_pretty(&Value::Object(self.settings.lock().unwrap().clone())).unwrap_or_default();
         let _ = atomic_write(&settings::file_in(&self.data_dir), &text);
@@ -276,6 +284,7 @@ pub async fn start_api(core: &Arc<Core>, app: &AppHandle) {
         Ok(server) => {
             *core.api_error.lock().unwrap() = String::new();
             *core.api.lock().unwrap() = Some(server);
+            core.log(&format!("api listening on {}", port));
         }
         Err(e) => *core.api_error.lock().unwrap() = e.to_string(),
     }
@@ -367,6 +376,16 @@ fn main() {
             core.apply_settings(&handle);
             forward_events(core.clone(), handle.clone());
             {
+                // ffmpeg joins picture and sound of videos; the Electron app carried one, here it is fetched once
+                let core = core.clone();
+                tauri::async_runtime::spawn(async move {
+                    match core.manager.ensure_ffmpeg().await {
+                        Ok(()) => core.log("ffmpeg ready"),
+                        Err(e) => core.log(&format!("ffmpeg not available: {}", e)),
+                    }
+                });
+            }
+            {
                 let (core, handle) = (core.clone(), handle.clone());
                 tauri::async_runtime::spawn(async move { start_api(&core, &handle).await });
             }
@@ -391,6 +410,13 @@ fn main() {
                             let _ = handle.emit("app:status", ipc::app_info(&core));
                         }
                     }
+                });
+            }
+            {
+                // ffmpeg joins picture and sound; fetch it in the background if the PC has none
+                let core = core.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = core.manager.ensure_ffmpeg().await;
                 });
             }
             let tray_ok = build_tray(&handle).is_ok();

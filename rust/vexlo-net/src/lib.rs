@@ -6,6 +6,7 @@ pub mod client;
 pub mod download;
 pub mod error;
 pub mod fetch;
+pub mod ffmpeg;
 pub mod import;
 pub mod segmented;
 pub mod settings;

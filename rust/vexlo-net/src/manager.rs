@@ -376,7 +376,7 @@ struct Shared {
     client: reqwest::Client,
     limiter: Arc<SpeedLimiter>,
     speed_limit_bps: AtomicU64,
-    ffmpeg: Option<PathBuf>,
+    ffmpeg: Mutex<Option<PathBuf>>,
     bin_dir: PathBuf,
     defaults: Mutex<Defaults>,
     state: Mutex<State>,
@@ -403,7 +403,7 @@ impl Manager {
                 client,
                 limiter,
                 speed_limit_bps: AtomicU64::new(cfg.speed_limit_bps),
-                ffmpeg: cfg.ffmpeg,
+                ffmpeg: Mutex::new(cfg.ffmpeg),
                 bin_dir: cfg.bin_dir,
                 defaults: Mutex::new(Defaults {
                     download_dir: cfg.download_dir,
@@ -440,8 +440,26 @@ impl Manager {
     }
 
     /// Browser cookies, JavaScript runtime, proxy... for yt-dlp; used by downloads that start (or resume) from now on.
-    pub fn set_media_config(&self, m: MediaConfig) {
-        self.sh.defaults.lock().unwrap().media = m;
+    pub fn set_media_config(&self, mut m: MediaConfig) {
+        let mut d = self.sh.defaults.lock().unwrap();
+        if m.ffmpeg.is_empty() {
+            m.ffmpeg = d.media.ffmpeg.clone(); // the program found by `ensure_ffmpeg` stays
+        }
+        d.media = m;
+    }
+
+    /// Use this ffmpeg for downloads that start from now on.
+    pub fn set_ffmpeg(&self, path: PathBuf) {
+        self.sh.defaults.lock().unwrap().media.ffmpeg = path.to_string_lossy().to_string();
+        *self.sh.ffmpeg.lock().unwrap() = Some(path);
+    }
+
+    /// Make sure ffmpeg is there (fetched into the `bin` folder when the PC has none). Returns what happened, for the log.
+    pub async fn ensure_ffmpeg(&self) -> Result<(), String> {
+        if let Some(p) = crate::ffmpeg::ensure_ffmpeg(&self.sh.client, &self.sh.bin_dir).await? {
+            self.set_ffmpeg(p);
+        }
+        Ok(())
     }
 
     // -------------------------------------------------------------- building tasks
@@ -463,7 +481,7 @@ impl Manager {
                     seg_from_json(v),
                     sh.client.clone(),
                     limiter.clone(),
-                    sh.ffmpeg.clone(),
+                    sh.ffmpeg.lock().unwrap().clone(),
                 );
                 d.set_resolver(resolver);
                 Runner::Seg(d)
