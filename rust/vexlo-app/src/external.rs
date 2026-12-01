@@ -1,12 +1,13 @@
 //! Downloads that come from the browser extension: duplicate check, then either start at once or show the
 //! confirmation window (port of `handleExternalAdd` / `openConfirm` of `src/main/main.js`).
-//! Not ported yet: "refresh link" (the extension re-captures a page for an expired link) and the progress window.
+//! Not ported yet: the small progress window.
 use crate::ipc::{category_dir, task_field, text};
 use crate::{show_main, Core, BRIDGE};
 use futures_util::future::BoxFuture;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager as _, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::broadcast;
 use vexlo_core::dupes::{find_duplicate, Duplicate, Query, Task};
@@ -49,6 +50,35 @@ impl AppBackend {
         let kind = detect_kind(&url, &text(it, "kind"));
         let meta = it.get("meta").cloned().unwrap_or(Value::Null);
         let page = if !text(&meta, "page").is_empty() { text(&meta, "page") } else { text(it, "page") };
+        // a link the user asked to refresh: the capture continues that download (or replaces it) and starts at once
+        let mut refreshed = crate::refresh::take(core, &page);
+        let rk = crate::refresh::key(&page, kind);
+        if !refreshed.is_empty() {
+            core.refresh.lock().unwrap().just.insert(rk.clone(), (Instant::now(), String::new()));
+            if let Some(old) = core.manager.get(&refreshed) {
+                let want = it.get("size").and_then(|s| s.as_f64().or_else(|| s.as_str().and_then(|x| x.trim().parse().ok()))).unwrap_or(0.0);
+                let have = old.get("size").and_then(|s| s.as_f64()).unwrap_or(0.0);
+                let got = old.get("downloaded").and_then(|s| s.as_f64()).unwrap_or(0.0);
+                let st = text(&old, "status");
+                // a plain file with data already on disk keeps it: continue with the new address instead of starting over
+                if kind == "file" && text(&old, "kind") == "file" && got > 0.0 && (st == "error" || st == "paused") && (have == 0.0 || want == 0.0 || want == have) {
+                    core.refresh.lock().unwrap().just.insert(rk.clone(), (Instant::now(), refreshed.clone()));
+                    if core.manager.relink(&refreshed, &url, it.get("headers"), want as u64) {
+                        return Ok(refreshed);
+                    }
+                    core.refresh.lock().unwrap().just.remove(&rk);
+                    refreshed = String::new();
+                }
+            }
+        } else {
+            let j = core.refresh.lock().unwrap().just.get(&rk).cloned();
+            if let Some((at, id)) = j {
+                if at.elapsed() < Duration::from_secs(20) && !id.is_empty() {
+                    return Ok(id); // same page, same kind, moments after a refresh: not a second download
+                }
+            }
+        }
+        let ask = ask && refreshed.is_empty();
         let given_name = text(it, "filename");
         let dir = category_dir(core, if given_name.is_empty() { &url } else { &given_name }, kind);
         let tasks: Vec<Task> = core.manager.list().iter().map(dup_task).collect();
@@ -76,7 +106,18 @@ impl AppBackend {
         item.insert("connections".into(), json!(core.setting_i64("connections")));
         item.insert("start".into(), json!(!ask));
         item.insert("pending".into(), json!(ask));
+        // failed before: the old entry goes away, the new one takes its place (its file is not deleted)
+        if let Some(Duplicate::Error { task }) = &dup {
+            let (m, old) = (core.manager.clone(), task.clone());
+            tauri::async_runtime::spawn(async move { m.remove(&old, false).await });
+        }
         let id = core.manager.add(&Value::Object(item))?;
+        if !refreshed.is_empty() {
+            let mut g = core.refresh.lock().unwrap();
+            g.just.insert(rk, (Instant::now(), id.clone()));
+            let n = g.auto.get(&refreshed).copied().unwrap_or(0);
+            g.auto.insert(id.clone(), n); // the new download inherits the count: no endless refresh loop
+        }
         if ask {
             open_confirm(&self.app, core, &id, replaced);
         }
@@ -121,7 +162,7 @@ impl ApiBackend for AppBackend {
     }
 
     fn refresh_pending(&self) -> Value {
-        json!([])
+        crate::refresh::pending(&self.core)
     }
 
     fn show_window(&self) {

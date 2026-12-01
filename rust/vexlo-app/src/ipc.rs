@@ -365,6 +365,10 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
             }
             Ok(Value::Null)
         }
+        "dl:refresh" => {
+            let list = ids(a(0));
+            Ok(crate::refresh::press(&core, &list))
+        }
         "dl:extract" | "archive:list" | "archive:extract" => {
             let id = a(0).and_then(|i| i.as_str()).unwrap_or("");
             let file = task_field(&core, id, "path");

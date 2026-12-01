@@ -5,6 +5,7 @@
 mod external;
 mod extract;
 mod ipc;
+mod refresh;
 
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -38,6 +39,7 @@ pub struct Core {
     pub sched: Mutex<vexlo_core::schedule::State>,
     pub confirms: Mutex<std::collections::HashMap<String, external::Confirm>>,
     pub extracts: Mutex<std::collections::HashMap<String, Arc<extract::Job>>>,
+    pub refresh: Mutex<refresh::State>,
 }
 
 pub fn now_ms() -> i64 {
@@ -321,6 +323,10 @@ fn forward_events(core: Arc<Core>, app: AppHandle) {
                     }
                     let _ = app.emit("dl:update", data);
                 }
+                "error" => {
+                    refresh::maybe_auto(&core, &data);
+                    let _ = app.emit("dl:update", data);
+                }
                 _ => {
                     let _ = app.emit("dl:update", data);
                 }
@@ -378,6 +384,7 @@ fn main() {
                     sched: Mutex::new(Default::default()),
                     confirms: Mutex::new(Default::default()),
                     extracts: Mutex::new(Default::default()),
+                    refresh: Mutex::new(Default::default()),
                 })
             });
             app.manage(core.clone());
