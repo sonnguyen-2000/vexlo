@@ -365,6 +365,59 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
             }
             Ok(Value::Null)
         }
+        "dl:extract" | "archive:list" | "archive:extract" => {
+            let id = a(0).and_then(|i| i.as_str()).unwrap_or("");
+            let file = task_field(&core, id, "path");
+            if file.is_empty() || !Path::new(&file).exists() || !vexlo_net::extract::is_archive(&file) {
+                return Ok(json!({ "ok": false, "error": "not an archive" }));
+            }
+            let tool_dir = core.setting_str("extractToolDir");
+            let cut = |v: Option<&Value>| v.and_then(|x| x.as_str()).map(|s| s.chars().take(256).collect::<String>()).unwrap_or_default();
+            if channel == "archive:list" {
+                return Ok(vexlo_net::extract::list_entries(&file, &cut(a(1)), &tool_dir).await);
+            }
+            if channel == "dl:extract" {
+                let pw = cut(a(1));
+                let r = crate::extract::run_extract(&app, &core, &file, &pw, false, "").await;
+                return Ok(crate::extract::for_main_window(r, &pw));
+            }
+            let o = a(1).cloned().unwrap_or(Value::Null);
+            let given = text(&o, "dest").trim().to_string();
+            let base = if given.is_empty() { Path::new(&file).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default() } else { given };
+            if !Path::new(&base).is_absolute() {
+                return Ok(json!({ "ok": false, "error": "bad folder" }));
+            }
+            let dest = if o.get("sub").map(|s| match s { Value::Bool(b) => *b, Value::Null => false, Value::Number(n) => n.as_f64().unwrap_or(0.0) != 0.0, Value::String(t) => !t.is_empty(), _ => true }).unwrap_or(false) {
+                vexlo_net::extract::dir_in(&file, Path::new(&base))
+            } else {
+                base
+            };
+            let pw = cut(o.get("password"));
+            let r = crate::extract::run_extract(&app, &core, &file, &pw, false, &dest).await;
+            Ok(crate::extract::for_main_window(r, &pw))
+        }
+        "extract:get" => Ok(crate::extract::get(&core, window.label())),
+        "extract:cancel" => {
+            crate::extract::cancel(&core, window.label());
+            Ok(json!(true))
+        }
+        "extract:folder" => match crate::extract::folder_target(&core, window.label()) {
+            Some((p, true)) => {
+                let _ = app.opener().open_path(p, None::<&str>);
+                Ok(json!(true))
+            }
+            Some((p, false)) => {
+                let _ = app.opener().reveal_item_in_dir(&p);
+                Ok(json!(true))
+            }
+            None => Ok(json!(false)),
+        },
+        "extract:close" => {
+            if window.label().starts_with("extract-") {
+                let _ = window.close();
+            }
+            Ok(json!(true))
+        }
         other => Err(format!("{} ({})", if vi { "Chức năng này chưa có trong bản Rust" } else { "Not available in the Rust build yet" }, other)),
     }
 }

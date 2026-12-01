@@ -7,6 +7,7 @@ pub mod download;
 pub mod error;
 pub mod fetch;
 pub mod ffmpeg;
+pub mod extract;
 pub mod import;
 pub mod scan;
 pub mod segmented;

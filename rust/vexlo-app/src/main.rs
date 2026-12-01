@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod external;
+mod extract;
 mod ipc;
 
 use serde_json::{json, Map, Value};
@@ -36,6 +37,7 @@ pub struct Core {
     pub applied_limit: AtomicI64,
     pub sched: Mutex<vexlo_core::schedule::State>,
     pub confirms: Mutex<std::collections::HashMap<String, external::Confirm>>,
+    pub extracts: Mutex<std::collections::HashMap<String, Arc<extract::Job>>>,
 }
 
 pub fn now_ms() -> i64 {
@@ -311,6 +313,12 @@ fn forward_events(core: Arc<Core>, app: AppHandle) {
                 }
                 "done" => {
                     ipc::record_done(&core, &data);
+                    if extract::auto_wanted(&core, &data) {
+                        let (core, app, file) = (core.clone(), app.clone(), data.get("path").and_then(|p| p.as_str()).unwrap_or("").to_string());
+                        tauri::async_runtime::spawn(async move {
+                            extract::run_extract(&app, &core, &file, "", true, "").await;
+                        });
+                    }
                     let _ = app.emit("dl:update", data);
                 }
                 _ => {
@@ -369,6 +377,7 @@ fn main() {
                     applied_limit: AtomicI64::new(-1),
                     sched: Mutex::new(Default::default()),
                     confirms: Mutex::new(Default::default()),
+                    extracts: Mutex::new(Default::default()),
                 })
             });
             app.manage(core.clone());
