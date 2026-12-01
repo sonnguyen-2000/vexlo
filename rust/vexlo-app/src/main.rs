@@ -209,10 +209,26 @@ fn open_main(app: &AppHandle, hidden: bool) {
         .title("Vexlo")
         .inner_size(1060.0, 660.0)
         .min_inner_size(860.0, 440.0)
-        .visible(!hidden)
+        .visible(false) // shown once the page has loaded: no blank white window while it starts
         .initialization_script(BRIDGE)
+        .on_page_load(move |w, payload| {
+            if !hidden && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = w.window().show();
+                let _ = w.window().set_focus();
+            }
+        })
         .build();
     if let Ok(w) = built {
+        if !hidden {
+            // never leave it invisible if the page is slow or never reports
+            let w2 = w.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+                if !w2.is_visible().unwrap_or(true) {
+                    let _ = w2.show();
+                }
+            });
+        }
         let handle = app.clone();
         w.on_window_event(move |ev| {
             if let WindowEvent::CloseRequested { .. } = ev {
