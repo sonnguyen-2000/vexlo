@@ -1,6 +1,5 @@
 //! Downloads that come from the browser extension: duplicate check, then either start at once or show the
 //! confirmation window (port of `handleExternalAdd` / `openConfirm` of `src/main/main.js`).
-//! Not ported yet: the small progress window.
 use crate::ipc::{category_dir, task_field, text};
 use crate::{show_main, Core, BRIDGE};
 use futures_util::future::BoxFuture;
@@ -44,7 +43,7 @@ pub fn dup_task(t: &Value) -> Task {
 }
 
 impl AppBackend {
-    fn add_one(&self, it: &Value, ask: bool) -> Result<String, String> {
+    fn add_one(&self, it: &Value, ask: bool, follow: bool) -> Result<String, String> {
         let core = &self.core;
         let url = text(it, "url");
         let kind = detect_kind(&url, &text(it, "kind"));
@@ -120,6 +119,8 @@ impl AppBackend {
         }
         if ask {
             open_confirm(&self.app, core, &id, replaced);
+        } else if follow {
+            crate::progress::open_progress(&self.app, core, &id);
         }
         Ok(id)
     }
@@ -138,7 +139,7 @@ impl ApiBackend for AppBackend {
         let ask = self.core.setting_bool("confirm") && items.len() <= 3;
         let mut ids = vec![];
         for it in &items {
-            ids.push(json!(self.add_one(it, ask)?));
+            ids.push(json!(self.add_one(it, ask, items.len() <= 3)?));
         }
         Ok(ids)
     }

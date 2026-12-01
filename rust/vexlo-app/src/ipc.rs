@@ -343,6 +343,9 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
                 }
                 core.manager.update(&id, &Value::Object(patch));
                 core.manager.confirm(&id, action == "start");
+                if action == "start" {
+                    crate::progress::open_progress(&app, &core, &id);
+                }
             }
             if res.get("dontAsk") == Some(&json!(true)) {
                 let mut p = Map::new();
@@ -364,6 +367,13 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
                 }
             }
             Ok(Value::Null)
+        }
+        "progress:get" => Ok(crate::progress::task_of(window.label()).and_then(|id| core.manager.get(id)).unwrap_or(Value::Null)),
+        "progress:close" => {
+            if crate::progress::task_of(window.label()).is_some() {
+                let _ = window.close();
+            }
+            Ok(json!(true))
         }
         "dl:refresh" => {
             let list = ids(a(0));

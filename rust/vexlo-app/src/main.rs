@@ -5,6 +5,7 @@
 mod external;
 mod extract;
 mod ipc;
+mod progress;
 mod refresh;
 
 use serde_json::{json, Map, Value};
