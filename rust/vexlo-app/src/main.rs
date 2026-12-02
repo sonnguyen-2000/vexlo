@@ -8,7 +8,7 @@ mod ipc;
 mod progress;
 mod refresh;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -239,10 +239,12 @@ fn open_main(app: &AppHandle, hidden: bool) {
         .min_inner_size(860.0, 440.0)
         .visible(false) // shown once the page has loaded: no blank white window while it starts
         .initialization_script(BRIDGE)
-        .on_page_load(move |w, payload| {
+        .on_page_load(move |wv, payload| {
             if !hidden && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                let _ = w.window().show();
-                let _ = w.window().set_focus();
+                if let Some(w) = wv.app_handle().get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
             }
         })
         .build();

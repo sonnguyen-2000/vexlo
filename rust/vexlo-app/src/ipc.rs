@@ -11,7 +11,6 @@ use tauri_plugin_opener::OpenerExt;
 use vexlo_core::category::{category_of, folder_for};
 use vexlo_core::queue::detect_kind;
 use vexlo_core::util::unique_path;
-use vexlo_net::settings;
 
 fn ids(v: Option<&Value>) -> Vec<String> {
     match v {
