@@ -371,9 +371,15 @@ struct Defaults {
     media: MediaConfig,
 }
 
+impl Shared {
+    fn http(&self) -> reqwest::Client {
+        self.client.lock().unwrap().clone()
+    }
+}
+
 struct Shared {
     data_dir: PathBuf,
-    client: reqwest::Client,
+    client: Mutex<reqwest::Client>,
     limiter: Arc<SpeedLimiter>,
     speed_limit_bps: AtomicU64,
     ffmpeg: Mutex<Option<PathBuf>>,
@@ -400,7 +406,7 @@ impl Manager {
         Manager {
             sh: Arc::new(Shared {
                 data_dir: cfg.data_dir,
-                client,
+                client: Mutex::new(client),
                 limiter,
                 speed_limit_bps: AtomicU64::new(cfg.speed_limit_bps),
                 ffmpeg: Mutex::new(cfg.ffmpeg),
@@ -456,7 +462,7 @@ impl Manager {
 
     /// Make sure ffmpeg is there (fetched into the `bin` folder when the PC has none). Returns what happened, for the log.
     pub async fn ensure_ffmpeg(&self) -> Result<(), String> {
-        if let Some(p) = crate::ffmpeg::ensure_ffmpeg(&self.sh.client, &self.sh.bin_dir).await? {
+        if let Some(p) = crate::ffmpeg::ensure_ffmpeg(&self.sh.http(), &self.sh.bin_dir).await? {
             self.set_ffmpeg(p);
         }
         Ok(())
@@ -479,7 +485,7 @@ impl Manager {
             "hls" | "dash" => {
                 let d = SegmentedDownload::new(
                     seg_from_json(v),
-                    sh.client.clone(),
+                    sh.http(),
                     limiter.clone(),
                     sh.ffmpeg.lock().unwrap().clone(),
                 );
@@ -503,12 +509,12 @@ impl Manager {
                 };
                 Runner::Media(MediaDownload::new(
                     media_from_json(v),
-                    sh.client.clone(),
+                    sh.http(),
                     deps,
                 ))
             }
             _ => {
-                let d = Download::new(file_from_json(v), sh.client.clone(), limiter.clone());
+                let d = Download::new(file_from_json(v), sh.http(), limiter.clone());
                 d.set_resolver(resolver);
                 Runner::File(d)
             }
@@ -1172,13 +1178,23 @@ impl Manager {
 
     /// The shared HTTP client (proxy and timeouts as configured).
     pub fn client(&self) -> reqwest::Client {
-        self.sh.client.clone()
+        self.sh.http()
+    }
+
+    /// A new client (proxy changed): used by everything that starts from now on; running transfers keep theirs.
+    pub fn set_client(&self, client: reqwest::Client) {
+        *self.sh.client.lock().unwrap() = client;
+    }
+
+    /// The proxy yt-dlp gets (empty = none).
+    pub fn set_media_proxy(&self, proxy: &str) {
+        self.sh.defaults.lock().unwrap().media.proxy = proxy.to_string();
     }
 
     /// A video's picture as a `data:` address ("" when it cannot be had): the confirm window may not load other sites itself.
     pub async fn thumb_data(&self, url: &str) -> String {
         let fetch = async {
-            let res = self.sh.client.get(url).header("user-agent", "Mozilla/5.0").send().await.ok()?;
+            let res = self.sh.http().get(url).header("user-agent", "Mozilla/5.0").send().await.ok()?;
             if !res.status().is_success() {
                 return None;
             }
@@ -1222,7 +1238,7 @@ impl Manager {
         if kind == "media" {
             let media = self.sh.defaults.lock().unwrap().media.clone();
             return Some(
-                match fetch_info(&self.sh.client, &self.sh.bin_dir, &url, &media).await {
+                match fetch_info(&self.sh.http(), &self.sh.bin_dir, &url, &media).await {
                     Err(e) => with(vec![
                         ("probeError", json!(e)),
                         ("media", json!({ "ok": false })),
@@ -1264,7 +1280,7 @@ impl Manager {
                     .collect()
             })
             .unwrap_or_default();
-        match probe(&self.sh.client, &url, &headers).await {
+        match probe(&self.sh.http(), &url, &headers).await {
             Err(e) => Some(with(vec![("probeError", json!(e.to_string()))])),
             Ok(info) => {
                 self.patch_fields(id, |m| {

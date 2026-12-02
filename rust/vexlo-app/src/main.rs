@@ -41,6 +41,8 @@ pub struct Core {
     pub confirms: Mutex<std::collections::HashMap<String, external::Confirm>>,
     pub extracts: Mutex<std::collections::HashMap<String, Arc<extract::Job>>>,
     pub refresh: Mutex<refresh::State>,
+    /// the proxy in use ("" = none), also handed to yt-dlp
+    pub proxy: Mutex<String>,
 }
 
 pub fn now_ms() -> i64 {
@@ -166,6 +168,29 @@ impl Core {
     }
 
     /// Hand the settings to the parts that use them.
+    /// Off, the Windows one, or the one typed by the user: new connections use it from now on.
+    pub async fn apply_proxy(&self) {
+        let mode = self.setting_str("proxyMode");
+        let url = match mode.as_str() {
+            "custom" => self.setting_str("proxyUrl"),
+            "system" => vexlo_net::sysproxy::system_proxy().await,
+            _ => String::new(),
+        };
+        if *self.proxy.lock().unwrap() == url {
+            return;
+        }
+        let cfg = ClientConfig { proxy: url.clone(), ..ClientConfig::default() };
+        match build_client(&cfg) {
+            Ok(c) => {
+                self.manager.set_client(c);
+                self.manager.set_media_proxy(&vexlo_core::proxy::proxy_text(&url));
+                *self.proxy.lock().unwrap() = url.clone();
+                self.log(&format!("proxy: {}", if url.is_empty() { "off".to_string() } else { "on".to_string() }));
+            }
+            Err(e) => self.log(&format!("proxy not used: {}", e)),
+        }
+    }
+
     pub fn apply_settings(&self, app: &AppHandle) {
         let dir = self.setting_str("downloadDir");
         if !dir.is_empty() {
@@ -177,7 +202,10 @@ impl Core {
         let cookies = self.setting_str("mediaCookies");
         let mut media = MediaConfig::default();
         media.cookies = if cookies == "none" { String::new() } else { cookies };
+        media.proxy = vexlo_core::proxy::proxy_text(&self.proxy.lock().unwrap());
         self.manager.set_media_config(media);
+        let core = app.state::<Arc<Core>>().inner().clone();
+        tauri::async_runtime::spawn(async move { core.apply_proxy().await });
         let auto = app.autolaunch();
         let want = self.setting_bool("startWithOS");
         if auto.is_enabled().unwrap_or(false) != want {
@@ -402,6 +430,7 @@ fn main() {
                     confirms: Mutex::new(Default::default()),
                     extracts: Mutex::new(Default::default()),
                     refresh: Mutex::new(Default::default()),
+                    proxy: Mutex::new(String::new()),
                 })
             });
             app.manage(core.clone());

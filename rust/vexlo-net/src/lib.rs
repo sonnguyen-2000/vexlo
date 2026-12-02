@@ -12,6 +12,7 @@ pub mod import;
 pub mod scan;
 pub mod segmented;
 pub mod settings;
+pub mod sysproxy;
 pub mod ytdlp;
 pub mod limiter;
 pub mod manager;
