@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "The pages of Vexlo may call the app's own command and listen to its events.",
   "windows": ["*"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "notification:default"]
 }

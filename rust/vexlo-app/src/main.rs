@@ -6,6 +6,7 @@ mod external;
 mod extract;
 mod ipc;
 mod native_reg;
+mod notify;
 mod progress;
 mod refresh;
 
@@ -131,7 +132,7 @@ impl Core {
     }
 
     /// Called every 20 seconds: the limit hours, and the "start / stop downloading at" times.
-    pub async fn run_schedule(&self) {
+    pub async fn run_schedule(&self, app: &AppHandle) {
         self.apply_limit();
         let sched = vexlo_core::schedule::Schedule {
             enabled: self.setting_bool("scheduleEnabled"),
@@ -153,17 +154,33 @@ impl Core {
         for a in acts {
             match a {
                 vexlo_core::schedule::Action::Start => {
+                    let mut n = 0;
                     for t in self.manager.list() {
                         let paused = t.get("status").and_then(|x| x.as_str()) == Some("paused");
                         let pending = t.get("pending").and_then(|x| x.as_bool()).unwrap_or(false);
                         if paused && !pending {
                             if let Some(id) = t.get("id").and_then(|x| x.as_str()) {
                                 self.manager.resume(id);
+                                n += 1;
                             }
                         }
                     }
+                    let body = if n > 0 {
+                        format!("{} {}", notify::say(self, "Đang tải", "Downloading"), n)
+                    } else {
+                        notify::say(self, "Không có tệp nào đang chờ.", "Nothing is waiting.").to_string()
+                    };
+                    notify::notify(app, self, notify::say(self, "Lịch tải: bắt đầu", "Schedule: started"), &body);
                 }
-                vexlo_core::schedule::Action::Stop => self.manager.pause_all().await,
+                vexlo_core::schedule::Action::Stop => {
+                    self.manager.pause_all().await;
+                    notify::notify(
+                        app,
+                        self,
+                        notify::say(self, "Lịch tải: đã dừng", "Schedule: stopped"),
+                        notify::say(self, "Các tệp đang tải được tạm dừng theo giờ đã hẹn.", "Running downloads were paused at the set time."),
+                    );
+                }
             }
         }
     }
@@ -363,6 +380,8 @@ fn forward_events(core: Arc<Core>, app: AppHandle) {
                 }
                 "done" => {
                     ipc::record_done(&core, &data);
+                    let name = data.get("filename").and_then(|f| f.as_str()).unwrap_or("");
+                    notify::notify(&app, &core, notify::say(&core, "Đã tải xong", "Download finished"), name);
                     if extract::auto_wanted(&core, &data) {
                         let (core, app, file) = (core.clone(), app.clone(), data.get("path").and_then(|p| p.as_str()).unwrap_or("").to_string());
                         tauri::async_runtime::spawn(async move {
@@ -394,6 +413,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![ipc::ipc])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -455,11 +475,11 @@ fn main() {
                 tauri::async_runtime::spawn(async move { start_api(&core, &handle).await });
             }
             {
-                let core = core.clone();
+                let (core, handle) = (core.clone(), handle.clone());
                 tauri::async_runtime::spawn(async move {
                     loop {
                         tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-                        core.run_schedule().await;
+                        core.run_schedule(&handle).await;
                     }
                 });
             }

@@ -172,6 +172,7 @@ pub async fn run_extract(app: &AppHandle, core: &Arc<Core>, file: &str, password
             *job.dest.lock().unwrap() = dir.clone();
             if gone || !job.shown.load(Ordering::SeqCst) {
                 close(app); // it finished before anyone saw the window
+                crate::notify::notify(app, core, crate::notify::say(core, "Đã giải nén", "Extracted"), &file_name(&dir));
             } else {
                 push(app, &label, &job);
             }
@@ -197,7 +198,10 @@ pub async fn run_extract(app: &AppHandle, core: &Arc<Core>, file: &str, password
                     o.insert("reasonText".into(), json!(reason_text(reason)));
                     o.insert("tech".into(), json!(tech));
                 });
-                if !gone {
+                if gone {
+                    let why = reason_text(reason);
+                    crate::notify::notify(app, core, crate::notify::say(core, "Không giải nén được", "Could not extract"), &format!("{}: {}", file_name(file), why));
+                } else {
                     reveal(app, &label, &job);
                     push(app, &label, &job);
                 }
