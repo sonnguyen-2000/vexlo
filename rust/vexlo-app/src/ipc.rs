@@ -374,6 +374,8 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
             }
             Ok(json!(true))
         }
+        "ytdlp:status" => Ok(core.manager.ytdlp_status().await),
+        "ytdlp:update" => Ok(core.manager.ytdlp_update().await),
         "dl:refresh" => {
             let list = ids(a(0));
             Ok(crate::refresh::press(&core, &list))

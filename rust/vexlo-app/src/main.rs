@@ -5,6 +5,7 @@
 mod external;
 mod extract;
 mod ipc;
+mod native_reg;
 mod progress;
 mod refresh;
 
@@ -475,6 +476,10 @@ fn main() {
                         }
                     }
                 });
+            }
+            {
+                let core = core.clone();
+                std::thread::spawn(move || native_reg::register(&core));
             }
             {
                 // ffmpeg joins picture and sound; fetch it in the background if the PC has none

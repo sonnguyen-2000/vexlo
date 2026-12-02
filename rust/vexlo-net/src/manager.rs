@@ -1181,6 +1181,23 @@ impl Manager {
         self.sh.http()
     }
 
+    /// `{installed, version}` of the yt-dlp program.
+    pub async fn ytdlp_status(&self) -> Value {
+        let v = crate::ytdlp::ytdlp_version(&self.sh.bin_dir).await;
+        json!({ "installed": !v.is_empty(), "version": v })
+    }
+
+    /// Fetch the newest yt-dlp: `{ok, version}` or `{ok:false, error}`.
+    pub async fn ytdlp_update(&self) -> Value {
+        match crate::ytdlp::ensure_ytdlp(&self.sh.http(), &self.sh.bin_dir, true, None).await {
+            Ok(_) => {
+                let v = crate::ytdlp::ytdlp_version(&self.sh.bin_dir).await;
+                json!({ "ok": !v.is_empty(), "version": v })
+            }
+            Err(e) => json!({ "ok": false, "error": e }),
+        }
+    }
+
     /// A new client (proxy changed): used by everything that starts from now on; running transfers keep theirs.
     pub fn set_client(&self, client: reqwest::Client) {
         *self.sh.client.lock().unwrap() = client;

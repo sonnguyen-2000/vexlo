@@ -37,7 +37,15 @@ jobs:
           workspaces: rust/vexlo-app
       - name: Build the app
         run: cargo build --release --manifest-path rust/vexlo-app/Cargo.toml
+      - name: Build the browser helper (native-messaging host)
+        run: cargo build --release --manifest-path rust/Cargo.toml -p vexlo-host
+      - name: Put both programs in one folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item rust/vexlo-app/target/release/vexlo-app.exe dist/
+          Copy-Item rust/target/release/vexlo-host.exe dist/
       - uses: actions/upload-artifact@v4
         with:
           name: vexlo-rust-app
-          path: rust/vexlo-app/target/release/vexlo-app.exe
+          path: dist/
