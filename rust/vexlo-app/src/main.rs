@@ -4,6 +4,7 @@
 
 mod external;
 mod after;
+mod clip;
 mod extract;
 mod ipc;
 mod misc;
@@ -469,6 +470,7 @@ fn main() {
             core.save_settings();
             core.apply_settings(&handle);
             forward_events(core.clone(), handle.clone());
+            clip::start(handle.clone(), core.clone());
             {
                 // ffmpeg joins picture and sound of videos; the Electron app carried one, here it is fetched once
                 let core = core.clone();
