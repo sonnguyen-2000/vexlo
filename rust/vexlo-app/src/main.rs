@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod external;
+mod after;
 mod extract;
 mod ipc;
 mod misc;
@@ -46,6 +47,8 @@ pub struct Core {
     pub refresh: Mutex<refresh::State>,
     /// the proxy in use ("" = none), also handed to yt-dlp
     pub proxy: Mutex<String>,
+    pub after: Mutex<after::AfterState>,
+    pub retry: Mutex<after::RetryState>,
 }
 
 pub fn now_ms() -> i64 {
@@ -383,6 +386,7 @@ fn forward_events(core: Arc<Core>, app: AppHandle) {
                     ipc::record_done(&core, &data);
                     let name = data.get("filename").and_then(|f| f.as_str()).unwrap_or("");
                     notify::notify(&app, &core, notify::say(&core, "Đã tải xong", "Download finished"), name);
+                    after::on_event(&app, &core, true);
                     if extract::auto_wanted(&core, &data) {
                         let (core, app, file) = (core.clone(), app.clone(), data.get("path").and_then(|p| p.as_str()).unwrap_or("").to_string());
                         tauri::async_runtime::spawn(async move {
@@ -393,6 +397,8 @@ fn forward_events(core: Arc<Core>, app: AppHandle) {
                 }
                 "error" => {
                     refresh::maybe_auto(&core, &data);
+                    after::maybe_retry(&core, &data);
+                    after::on_event(&app, &core, false);
                     let _ = app.emit("dl:update", data);
                 }
                 _ => {
@@ -455,6 +461,8 @@ fn main() {
                     extracts: Mutex::new(Default::default()),
                     refresh: Mutex::new(Default::default()),
                     proxy: Mutex::new(String::new()),
+                    after: Mutex::new(Default::default()),
+                    retry: Mutex::new(Default::default()),
                 })
             });
             app.manage(core.clone());

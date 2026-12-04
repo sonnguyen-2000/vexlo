@@ -397,6 +397,17 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
         // the updater and the recovery window come with the installer (stage 4b): this build is run by hand
         "update:check" | "update:status" => Ok(json!({ "state": "dev", "version": "", "message": "" })),
         "update:install" => Ok(json!(true)),
+        "after:get" => Ok(crate::after::get(&core)),
+        "after:set" => Ok(crate::after::set(&app, &core, a(0).and_then(|v| v.as_str()).unwrap_or("none"))),
+        "after:countdown" => Ok(crate::after::countdown(&core, window.label())),
+        "after:now" => {
+            crate::after::now(&app, &core, window.label());
+            Ok(json!(true))
+        }
+        "after:cancel" => {
+            crate::after::cancel(&app, &core, window.label());
+            Ok(json!(true))
+        }
         "dl:refresh" => {
             let list = ids(a(0));
             Ok(crate::refresh::press(&core, &list))
