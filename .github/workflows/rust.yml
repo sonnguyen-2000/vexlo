@@ -35,16 +35,28 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/vexlo-app
-      - name: Build the app
-        run: cargo build --release --manifest-path rust/vexlo-app/Cargo.toml
       - name: Build the browser helper (native-messaging host)
         run: cargo build --release --manifest-path rust/Cargo.toml -p vexlo-host
-      - name: Put both programs in one folder
+      - name: Build the app and its installer
+        working-directory: rust/vexlo-app
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+      - name: Collect the files
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item rust/vexlo-app/target/release/vexlo-app.exe dist/
+          $v = (Get-Content rust/vexlo-app/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $setup = Get-ChildItem rust/vexlo-app/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          $name = "Vexlo-Setup-$v.exe"
+          Copy-Item $setup.FullName "dist/$name"
+          Copy-Item rust/vexlo-app/target/release/Vexlo.exe dist/ -ErrorAction SilentlyContinue
+          Copy-Item rust/vexlo-app/target/release/vexlo-app.exe dist/ -ErrorAction SilentlyContinue
           Copy-Item rust/target/release/vexlo-host.exe dist/
+          # latest.yml in the format the Electron updater reads, so installed Electron copies can update to this build
+          $bytes = [System.IO.File]::ReadAllBytes("dist/$name")
+          $sha = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::Create().ComputeHash($bytes))
+          $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+          @("version: $v", "files:", "  - url: $name", "    sha512: $sha", "    size: $($bytes.Length)", "path: $name", "sha512: $sha", "releaseDate: '$date'") | Set-Content -Encoding utf8 dist/latest.yml
+          Get-ChildItem dist | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
         with:
           name: vexlo-rust-app

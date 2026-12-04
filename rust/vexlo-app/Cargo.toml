@@ -1,9 +1,13 @@
 [package]
 name = "vexlo-app"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Vexlo desktop shell (Tauri): windows, tray, start-up, bridge to the Rust engine"
 license = "MIT"
+
+[[bin]]
+name = "Vexlo"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
