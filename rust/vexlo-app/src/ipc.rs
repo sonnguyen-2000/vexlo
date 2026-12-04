@@ -80,7 +80,7 @@ pub fn app_info(core: &Core) -> Value {
         "apiOk": core.api.lock().unwrap().is_some() && core.api_error.lock().unwrap().is_empty(),
         "apiError": core.api_error.lock().unwrap().clone(), "extensionDir": "",
         "platform": if cfg!(windows) { "win32" } else if cfg!(target_os = "macos") { "darwin" } else { "linux" },
-        "defaultDir": core.setting_str("downloadDir"), "justUpdated": null,
+        "defaultDir": core.setting_str("downloadDir"), "justUpdated": crate::update::just_updated(core),
     })
 }
 
@@ -394,9 +394,13 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
                 None => Ok(json!(false)),
             }
         }
-        // the updater and the recovery window come with the installer (stage 4b): this build is run by hand
-        "update:check" | "update:status" => Ok(json!({ "state": "dev", "version": "", "message": "" })),
-        "update:install" => Ok(json!(true)),
+        "update:check" => Ok(crate::update::check(&app, &core).await),
+        "update:status" => Ok(crate::update::status(&core)),
+        "update:install" => {
+            let (app2, core2) = (app.clone(), core.clone());
+            tauri::async_runtime::spawn(async move { crate::update::apply(&app2, &core2).await });
+            Ok(json!(true))
+        }
         "after:get" => Ok(crate::after::get(&core)),
         "after:set" => Ok(crate::after::set(&app, &core, a(0).and_then(|v| v.as_str()).unwrap_or("none"))),
         "after:countdown" => Ok(crate::after::countdown(&core, window.label())),

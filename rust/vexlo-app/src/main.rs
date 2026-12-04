@@ -12,6 +12,7 @@ mod native_reg;
 mod notify;
 mod progress;
 mod refresh;
+mod update;
 
 use serde_json::{Map, Value};
 use std::path::PathBuf;
@@ -49,6 +50,7 @@ pub struct Core {
     /// the proxy in use ("" = none), also handed to yt-dlp
     pub proxy: Mutex<String>,
     pub after: Mutex<after::AfterState>,
+    pub upd: Mutex<update::UpdState>,
     pub retry: Mutex<after::RetryState>,
 }
 
@@ -463,6 +465,7 @@ fn main() {
                     refresh: Mutex::new(Default::default()),
                     proxy: Mutex::new(String::new()),
                     after: Mutex::new(Default::default()),
+                    upd: Mutex::new(Default::default()),
                     retry: Mutex::new(Default::default()),
                 })
             });
@@ -471,6 +474,8 @@ fn main() {
             core.apply_settings(&handle);
             forward_events(core.clone(), handle.clone());
             clip::start(handle.clone(), core.clone());
+            update::read_just_updated(&core);
+            update::start(handle.clone(), core.clone());
             {
                 // ffmpeg joins picture and sound of videos; the Electron app carried one, here it is fetched once
                 let core = core.clone();
