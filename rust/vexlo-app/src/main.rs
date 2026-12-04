@@ -5,6 +5,7 @@
 mod external;
 mod extract;
 mod ipc;
+mod misc;
 mod native_reg;
 mod notify;
 mod progress;

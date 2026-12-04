@@ -376,6 +376,27 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
         }
         "ytdlp:status" => Ok(core.manager.ytdlp_status().await),
         "ytdlp:update" => Ok(core.manager.ytdlp_update().await),
+        "dl:hash" => Ok(crate::misc::hash(&app, &core, a(0).and_then(|i| i.as_str()).unwrap_or("")).await),
+        "dl:scan" => Ok(crate::misc::scan(&app, &core, a(0).and_then(|i| i.as_str()).unwrap_or("")).await),
+        "app:exportList" => Ok(crate::misc::export_list(&app, &core).await),
+        "app:importList" => Ok(crate::misc::import_list(&app, &core).await),
+        "app:exportLog" => Ok(crate::misc::export_log(&app, &core).await),
+        "app:repair" => Ok(crate::misc::repair(&core).await),
+        "app:releaseNotes" => Ok(crate::misc::release_notes(&app)),
+        "app:whatsNew" => Ok(Value::Null),
+        "app:openExtensionFolder" => {
+            let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("extension")));
+            match dir.filter(|d| d.exists()) {
+                Some(d) => {
+                    let _ = app.opener().open_path(d.to_string_lossy().to_string(), None::<&str>);
+                    Ok(json!(true))
+                }
+                None => Ok(json!(false)),
+            }
+        }
+        // the updater and the recovery window come with the installer (stage 4b): this build is run by hand
+        "update:check" | "update:status" => Ok(json!({ "state": "dev", "version": "", "message": "" })),
+        "update:install" => Ok(json!(true)),
         "dl:refresh" => {
             let list = ids(a(0));
             Ok(crate::refresh::press(&core, &list))
