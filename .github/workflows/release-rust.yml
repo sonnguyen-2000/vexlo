@@ -1,0 +1,56 @@
+# Builds the Rust version of Vexlo and publishes it as a PRE-release when a tag like rust-v0.2.0 is pushed.
+# A pre-release is never "the latest release", so people running Vexlo are not offered it: the installer can be tried by hand
+# first. The tag must match the version in rust/vexlo-app/tauri.conf.json.
+name: Release (Rust, pre-release)
+
+on:
+  push:
+    tags: ['rust-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust
+            rust/vexlo-app
+      - name: The tag must match the app version
+        shell: pwsh
+        run: |
+          $v = (Get-Content rust/vexlo-app/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("${{ github.ref_name }}" -ne "rust-v$v") { Write-Error "Tag ${{ github.ref_name }} does not match version $v in tauri.conf.json"; exit 1 }
+      - name: Build the browser helper (native-messaging host)
+        run: cargo build --release --manifest-path rust/Cargo.toml -p vexlo-host
+      - name: Build the app and its installer
+        working-directory: rust/vexlo-app
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+      - name: Collect the files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $v = (Get-Content rust/vexlo-app/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $setup = Get-ChildItem rust/vexlo-app/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          $name = "Vexlo-Setup-$v.exe"
+          Copy-Item $setup.FullName "dist/$name"
+          Copy-Item rust/vexlo-app/target/release/Vexlo.exe dist/ -ErrorAction SilentlyContinue
+          Copy-Item rust/vexlo-app/target/release/vexlo-app.exe dist/ -ErrorAction SilentlyContinue
+          Copy-Item rust/target/release/vexlo-host.exe dist/
+          # latest.yml in the format the Electron updater reads, so installed Electron copies can update to this build
+          $bytes = [System.IO.File]::ReadAllBytes("dist/$name")
+          $sha = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::Create().ComputeHash($bytes))
+          $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+          @("version: $v", "files:", "  - url: $name", "    sha512: $sha", "    size: $($bytes.Length)", "path: $name", "sha512: $sha", "releaseDate: '$date'") | Set-Content -Encoding utf8 dist/latest.yml
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: Publish the pre-release
+        shell: pwsh
+        run: |
+          gh release create "${{ github.ref_name }}" dist/Vexlo-Setup-*.exe dist/latest.yml dist/Vexlo.exe dist/vexlo-host.exe --prerelease --title "Vexlo (Rust) ${{ github.ref_name }}" --notes "Rust version, pre-release for testing. Run Vexlo-Setup-*.exe (it replaces the Electron version and keeps your data)."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
