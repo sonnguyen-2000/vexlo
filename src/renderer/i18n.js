@@ -165,7 +165,7 @@
     'Mở tệp': 'Open file', 'Mở thư mục chứa tệp': 'Show in folder', 'Sao chép link': 'Copy link', 'Đã sao chép link': 'Link copied', 'Mở trang web gốc': 'Open original web page',
     'Không có địa chỉ trang gốc': 'No original page address', 'Xóa khỏi danh sách (giữ tệp)': 'Remove from list (keep file)', 'Xóa kèm tệp trên ổ đĩa…': 'Delete with file on disk…',
     '{n} link không hợp lệ': '{n} invalid links', 'Đã thêm {n} tệp': 'Added {n} files', 'Đã thêm {n} tệp (chưa tải)': 'Added {n} files (not started)',
-    'Đã chép mã ghép nối': 'Pairing code copied', 'Không chép được': 'Could not copy', 'Đã lưu tùy chọn': 'Settings saved', 'Đã xóa {n} tải bị lỗi': 'Removed {n} failed downloads',
+    'Đã chép mã ghép nối': 'Pairing code copied', 'Không chép được': 'Could not copy', 'Đã lưu tùy chọn': 'Settings saved', 'Đã xóa {n} tải bị lỗi': 'Removed {n} failed downloads', 'Xóa các tải bị lỗi': 'Remove failed downloads', 'Xóa {n} tải bị lỗi khỏi danh sách?': 'Remove {n} failed downloads from the list?', ' {m} mục đã tải dở sẽ bị xóa luôn phần đã tải (không thể khôi phục). Muốn giữ lại, hãy bấm Tiếp tục hoặc Làm mới link thay vì xóa.': ' {m} of them are partly downloaded and that data will be deleted too (it cannot be recovered). To keep them, use Resume or Refresh link instead of removing.',
     'Đã xóa các tệp đã xong khỏi danh sách': 'Finished files removed from the list',
     'Sẽ thực hiện khi tệp cuối cùng tải xong (có đếm ngược 60 giây để hủy)': 'Will run when the last file finishes (with a 60-second countdown to cancel)',
     'Cập nhật': 'Updates', 'Kiểm tra cập nhật': 'Check for updates', 'Đang kiểm tra…': 'Checking…',

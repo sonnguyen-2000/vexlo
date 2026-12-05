@@ -941,6 +941,14 @@
   $('bErr').addEventListener('click', async () => {
     const ids = [...items.values()].filter((t) => t.status === 'error').map((t) => t.id);
     if (!ids.length) { return; }
+    // Removing a failed download also throws away what was already downloaded of it: ask first, and say how much is at stake.
+    const partial = [...items.values()].filter((t) => t.status === 'error' && ((t.downloaded || 0) > 0 || (t.segDone || 0) > 0));
+    const r = await askDialog({
+      title: T('Xóa các tải bị lỗi'), okLabel: T('Xóa'), danger: partial.length > 0,
+      message: T('Xóa {n} tải bị lỗi khỏi danh sách?', { n: ids.length }) +
+        (partial.length ? T(' {m} mục đã tải dở sẽ bị xóa luôn phần đã tải (không thể khôi phục). Muốn giữ lại, hãy bấm Tiếp tục hoặc Làm mới link thay vì xóa.', { m: partial.length }) : ''),
+    });
+    if (!r.ok) { return; }
     await bridge.remove(ids, false);
     toast(T('Đã xóa {n} tải bị lỗi', { n: ids.length }));
   });
