@@ -412,6 +412,7 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
             crate::after::cancel(&app, &core, window.label());
             Ok(json!(true))
         }
+        "rec:do" => Ok(crate::recovery::act(&app, &core, a(0).and_then(|v| v.as_str()).unwrap_or("")).await),
         "dl:refresh" => {
             let list = ids(a(0));
             Ok(crate::refresh::press(&core, &list))

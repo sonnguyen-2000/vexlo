@@ -11,6 +11,7 @@ mod misc;
 mod native_reg;
 mod notify;
 mod progress;
+mod recovery;
 mod refresh;
 mod update;
 
@@ -470,6 +471,7 @@ fn main() {
                 })
             });
             app.manage(core.clone());
+            recovery::watch(handle.clone(), core.clone());
             core.save_settings();
             core.apply_settings(&handle);
             forward_events(core.clone(), handle.clone());
@@ -532,6 +534,7 @@ fn main() {
                     || by_helper
                     || (args.iter().any(|a| a == "--autostart") && core.setting_bool("startHidden")));
             open_main(&handle, hidden);
+            recovery::started(&handle);
             Ok(())
         })
         .build(tauri::generate_context!())
