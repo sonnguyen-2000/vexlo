@@ -1,7 +1,7 @@
 //! Downloads that come from the browser extension: duplicate check, then either start at once or show the
 //! confirmation window (port of `handleExternalAdd` / `openConfirm` of `src/main/main.js`).
 use crate::ipc::{category_dir, task_field, text};
-use crate::{show_main, Core, BRIDGE};
+use crate::{Core, BRIDGE};
 use futures_util::future::BoxFuture;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -166,9 +166,9 @@ impl ApiBackend for AppBackend {
         crate::refresh::pending(&self.core)
     }
 
-    fn show_window(&self) {
-        show_main(&self.app);
-    }
+    /// The extension asks for the window when it sends a download; Vexlo stays in the tray (the progress or the
+    /// confirmation window is all that appears), exactly like the Electron app, whose handler does nothing.
+    fn show_window(&self) {}
 
     fn subscribe(&self) -> broadcast::Receiver<(String, Value)> {
         self.core.manager.subscribe()
