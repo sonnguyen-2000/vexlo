@@ -15,6 +15,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Make sure rust/Cargo.toml is the workspace manifest
+        shell: pwsh
+        run: |
+          $t = "[workspace]`nresolver = `"2`"`nmembers = [`"vexlo-core`", `"vexlo-net`", `"vexlo-host`"]`nexclude = [`"vexlo-app`"]`n`n[profile.release]`nlto = true`ncodegen-units = 1`nstrip = true`n"
+          if (-not (Select-String -Path rust/Cargo.toml -Pattern '^\[workspace\]' -Quiet)) { Write-Warning "rust/Cargo.toml was not a workspace manifest, rewriting it"; [System.IO.File]::WriteAllText("$PWD/rust/Cargo.toml", $t, (New-Object System.Text.UTF8Encoding $false)) }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
