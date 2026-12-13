@@ -7,6 +7,7 @@ const { request, classifyStatus, HttpError } = require('./http');
 const { SpeedMeter, SpeedLimiter } = require('./limiter');
 const { pickFilename, sleep, uniquePath, looksLikeWebPage, copyPrefix, ensureDir } = require('./util');
 const { folderFor } = require('./category');
+const { resolveDrive } = require('./drive');
 
 const MIN_SPLIT = 512 * 1024;      // never split a segment smaller than this
 const MIN_SEGMENT = 1024 * 1024;   // initial segment size lower bound
@@ -176,7 +177,14 @@ class Download extends EventEmitter {
   /** Probe (or re-validate when resuming) and open the part file. */
   async _prepare() {
     const s = this.state;
-    const info = await probe(s.finalUrl || s.url, s.headers, this.ac.signal);
+    let info = await probe(s.finalUrl || s.url, s.headers, this.ac.signal);
+    if (info.mime === 'text/html') { // Drive's "cannot scan for viruses" page: send its form to get the real file
+      for (const from of [s.finalUrl || s.url, s.url]) {
+        const next = await resolveDrive(from, s.headers, this.ac.signal);
+        const i2 = next && await probe(next, s.headers, this.ac.signal).catch(() => null);
+        if (i2 && i2.mime !== 'text/html') { info = i2; break; }
+      }
+    }
     const hadProgress = !!s.path && s.segments.length > 0 && s.downloaded > 0;
     const changed = hadProgress && (
       (s.size && info.size && s.size !== info.size) ||

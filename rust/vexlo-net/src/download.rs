@@ -304,7 +304,21 @@ impl Download {
             let g = self.sh.inner.lock().unwrap();
             (if g.st.final_url.is_empty() { g.st.url.clone() } else { g.st.final_url.clone() }, g.st.headers.clone())
         };
-        let info = probe(&self.sh.client, &url, &headers).await?;
+        let mut info = probe(&self.sh.client, &url, &headers).await?;
+        // Drive's "cannot scan for viruses" page (big files): send its form to get the real file
+        if info.mime == "text/html" {
+            let start = { let g = self.sh.inner.lock().unwrap(); g.st.url.clone() };
+            for from in [url.clone(), start] {
+                if let Some(next) = crate::drive::resolve(&self.sh.client, &from, &headers).await {
+                    if let Ok(i2) = probe(&self.sh.client, &next, &headers).await {
+                        if i2.mime != "text/html" {
+                            info = i2;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         let resolve = self.sh.resolve.lock().unwrap().clone();
         let part;
         let want_len;

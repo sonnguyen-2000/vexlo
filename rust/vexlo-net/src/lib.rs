@@ -4,6 +4,7 @@
 pub mod api;
 pub mod client;
 pub mod download;
+pub mod drive;
 pub mod error;
 pub mod fetch;
 pub mod ffmpeg;
