@@ -170,6 +170,34 @@ pub async fn ipc(app: AppHandle, window: WebviewWindow, state: State<'_, Arc<Cor
             }
             Ok(json!(app.opener().open_path(p, None::<&str>).err().map(|e| e.to_string()).unwrap_or_default()))
         }
+        "dl:dragOut" => {
+            // finished files dragged out of the window (a browser upload box, Explorer, a chat...)
+            let ids: Vec<String> = a(0).and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+            let mut files: Vec<std::path::PathBuf> = vec![];
+            for id in &ids {
+                let p = task_field(&core, id, "path");
+                if !p.is_empty() && Path::new(&p).is_file() {
+                    let pb = std::path::PathBuf::from(p);
+                    if !files.contains(&pb) {
+                        files.push(pb);
+                    }
+                }
+            }
+            if !files.is_empty() {
+                let win = window.clone();
+                // the drag loop belongs to the window's own thread
+                let _ = window.run_on_main_thread(move || {
+                    let _ = drag::start_drag(
+                        &win,
+                        drag::DragItem::Files(files),
+                        drag::Image::Raw(include_bytes!("../icons/tray.png").to_vec()),
+                        |_, _| {},
+                        drag::Options::default(),
+                    );
+                });
+            }
+            Ok(json!(true))
+        }
         "dl:showInFolder" => {
             let id = a(0).and_then(|i| i.as_str()).unwrap_or("");
             let p = task_field(&core, id, "path");

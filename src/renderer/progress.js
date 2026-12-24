@@ -46,6 +46,10 @@
     const done = t.status === 'done';
     $('actDl').classList.toggle('hidden', done);
     $('actDone').classList.toggle('hidden', !done);
+    const head = document.querySelector('.head');
+    head.draggable = done;
+    head.classList.toggle('dragfile', done);
+    head.title = done ? T('Kéo vào trình duyệt để tải lên') : '';
     $('pause').textContent = t.status === 'paused' || t.status === 'error' ? T('Tiếp tục') : T('Tạm dừng');
     if (done) { onDone(); }
   }
@@ -88,4 +92,9 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { api.progressClose(); } });
   }
   init();
+  // finished: drag the icon / name into a browser upload box (or any window)
+  document.querySelector('.head').addEventListener('dragstart', (e) => {
+    e.preventDefault();
+    if (task && task.status === 'done') { api.dragOut([task.id]); }
+  });
 }());

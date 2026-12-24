@@ -193,6 +193,15 @@
       <td class="num eta"></td><td class="num spd"></td><td class="dt"></td>`;
     tr.addEventListener('mousedown', (e) => onRowDown(e, id));
     tr.addEventListener('dblclick', () => openFile(id));
+    // a finished file can be dragged straight into a browser upload box (or any window), no Explorer needed
+    tr.addEventListener('dragstart', (e) => {
+      const t = items.get(id);
+      if (!t || t.status !== 'done') { e.preventDefault(); return; }
+      if (!selected.has(id)) { selected.clear(); selected.add(id); syncSel(); }
+      const ids = [...selected].filter((i) => items.get(i) && items.get(i).status === 'done');
+      e.preventDefault(); // the native drag (with real files) starts in the app, not the page
+      if (ids.length) { bridge.dragOut(ids); }
+    });
     tr.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!selected.has(id)) { selected.clear(); selected.add(id); syncSel(); } showMenu(e.clientX, e.clientY); });
     return tr;
   }
@@ -200,6 +209,8 @@
   function fillRow(tr, t) {
     const cat = categoryOf(t.filename || t.url, t.kind);
     tr.className = `s-${t.status}` + (selected.has(t.id) ? ' sel' : '');
+    tr.draggable = t.status === 'done';
+    tr.title = t.status === 'done' ? T('Kéo vào trình duyệt để tải lên') : '';
     const ficon = tr.querySelector('.ficon');
     if (ficon.dataset.cat !== cat) { ficon.dataset.cat = cat; ficon.className = 'ficon ' + cat; ficon.innerHTML = icon(GROUPS[cat].icon); }
     const name = tr.querySelector('.fname b');

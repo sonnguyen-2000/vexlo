@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('vexlo', {
   clearDone: call('dl:clearDone'),
   open: call('dl:open'),
   showInFolder: call('dl:showInFolder'),
+  dragOut: (ids) => ipcRenderer.send('dl:dragOut', ids), // must start inside the page's dragstart: a plain message, no reply
   copyLink: call('dl:copyLink'),
   hashFile: call('dl:hash'),
   prioritize: call('dl:prioritize'),

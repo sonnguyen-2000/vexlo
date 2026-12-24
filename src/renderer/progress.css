@@ -32,3 +32,6 @@ body{overflow:hidden}
 .asktxt{color:var(--bad);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .askrow{display:flex;align-items:center;gap:6px;color:var(--mut)}
 .askrow span{flex:1}
+
+.head.dragfile{cursor:grab}
+.head.dragfile:active{cursor:grabbing}

@@ -733,6 +733,14 @@ function registerIpc() {
     if (!p || !fs.existsSync(p)) { return T('Không tìm thấy tệp (có thể đã bị xóa hoặc di chuyển)'); }
     return (await shell.openPath(p)) || '';
   });
+  // Drag finished files out of Vexlo into another window (a browser upload box, Explorer, a chat...).
+  ipcMain.on('dl:dragOut', (e, ids) => {
+    const files = [...new Set((Array.isArray(ids) ? ids : [ids]).map((id) => taskPath(String(id))).filter((p) => p && fs.existsSync(p)))];
+    if (!files.length) { return; }
+    let icon = nativeImage.createFromPath(ICON);
+    if (!icon.isEmpty()) { icon = icon.resize({ width: 32, height: 32 }); }
+    try { e.sender.startDrag({ file: files[0], files, icon }); } catch { /* drag refused: nothing to do */ }
+  });
   ipcMain.handle('dl:showInFolder', (_e, id) => {
     const p = taskPath(id);
     const st = manager.get(id)?.state;

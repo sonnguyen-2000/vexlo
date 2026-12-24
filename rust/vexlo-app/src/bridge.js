@@ -14,6 +14,7 @@
     clearDone: call('dl:clearDone'),
     open: call('dl:open'),
     showInFolder: call('dl:showInFolder'),
+    dragOut: (ids) => { invoke('dl:dragOut', [ids]).catch(() => {}); },
     copyLink: call('dl:copyLink'),
     hashFile: call('dl:hash'),
     prioritize: call('dl:prioritize'),
