@@ -47,3 +47,19 @@ pub fn open_progress(app: &AppHandle, core: &Arc<Core>, id: &str) {
         pop_on_top(core, &w);
     }
 }
+
+/// Closes the progress window of a task that is being replaced (a refreshed link starts a new task); returns where it was.
+pub fn close_progress(app: &AppHandle, id: &str) -> Option<tauri::PhysicalPosition<i32>> {
+    let w = app.get_webview_window(&format!("{}{}", PREFIX, id))?;
+    let pos = w.outer_position().ok();
+    let _ = w.destroy();
+    pos
+}
+
+/// Like `open_progress`, but the window appears where `at` was (the one of the task it replaces).
+pub fn open_progress_at(app: &AppHandle, core: &Arc<Core>, id: &str, at: Option<tauri::PhysicalPosition<i32>>) {
+    open_progress(app, core, id);
+    if let (Some(p), Some(w)) = (at, app.get_webview_window(&format!("{}{}", PREFIX, id))) {
+        let _ = w.set_position(p);
+    }
+}

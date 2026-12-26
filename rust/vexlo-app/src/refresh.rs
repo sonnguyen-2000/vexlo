@@ -96,7 +96,11 @@ pub fn request(core: &Core, id: &str, auto: bool) -> bool {
         None => return false,
     };
     let page = t.get("meta").map(|m| text(m, "page")).unwrap_or_default();
-    if text(&t, "status") != "error" || page.is_empty() || !is_http(&page) {
+    let st = text(&t, "status");
+    let path = text(&t, "path");
+    // a finished download whose file was deleted can be fetched again the same way
+    let gone = st == "done" && !path.is_empty() && !std::path::Path::new(&path).exists();
+    if (st != "error" && !gone) || page.is_empty() || !is_http(&page) {
         return false;
     }
     let mut g = core.refresh.lock().unwrap();
@@ -148,13 +152,16 @@ pub fn maybe_auto(core: &Core, task: &Value) {
 /// `dl:refresh`
 pub fn press(core: &Core, ids: &[String]) -> Value {
     let mut n = 0;
+    let mut kept = 0;
     for id in ids {
         if request(core, id, false) {
             n += 1;
             core.refresh.lock().unwrap().auto.remove(id);
+        } else if core.manager.get(id).map(|t| text(&t, "status") == "done").unwrap_or(false) {
+            kept += 1; // finished and the file is still there: nothing to fetch again
         }
     }
-    json!({ "n": n, "waiting": n > 0 && !extension_alive(core) })
+    json!({ "n": n, "kept": kept, "waiting": n > 0 && !extension_alive(core) })
 }
 
 #[cfg(test)]

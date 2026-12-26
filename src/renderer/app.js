@@ -387,6 +387,7 @@
   const refreshableTasks = () => [...items.values()].filter((t) => t.status === 'error' && t.meta && t.meta.page);
   async function refreshLinks(list) {
     const r = await bridge.refreshLink(list.map((t) => t.id));
+    if (r && !r.n && r.kept) { toast(T('Tệp vẫn còn trên ổ đĩa, không cần tải lại. Hãy xóa tệp trước nếu muốn tải lại.'), true); return; }
     if (!r || !r.n) { toast(T('Không có địa chỉ trang gốc'), true); return; }
     toast(r.waiting ? T('Đã ghi nhận. Mở trình duyệt có tiện ích Vexlo, link sẽ được làm mới ngầm ở đó.') : T('Đang lấy link mới ở chế độ nền, Vexlo tự tải lại khi có link.'));
   }
@@ -465,7 +466,7 @@
         if (!r.ok) { if (!r.handled) { toast(T('Không đọc được tệp'), true); } } else { toast(r.clean ? T('Không phát hiện mối đe dọa') : T('Windows Defender phát hiện mối đe dọa! Hãy mở Windows Security để xử lý.'), !r.clean); }
       }],
       one && [T('Sao chép link'), 'i-copy', async () => { await bridge.copyLink(one.id); toast(T('Đã sao chép link')); }],
-      sel.some((t) => t.status === 'error' && t.meta && t.meta.page) && [T('Làm mới link'), 'i-play', () => refreshLinks(sel.filter((t) => t.status === 'error' && t.meta && t.meta.page))],
+      sel.some((t) => (t.status === 'error' || t.status === 'done') && t.meta && t.meta.page) && [one && one.status === 'done' ? T('Tải lại (làm mới link)') : T('Làm mới link'), 'i-play', () => refreshLinks(sel.filter((t) => (t.status === 'error' || t.status === 'done') && t.meta && t.meta.page))],
       refreshableTasks().length > 1 && [T('Làm mới tất cả link lỗi ({n})', { n: refreshableTasks().length }), 'i-play', () => refreshLinks(refreshableTasks())],
       one && one.meta && one.meta.page && [T('Mở trang web gốc'), 'i-open', async () => {
         if (!(await bridge.openPage(one.id))) { toast(T('Không có địa chỉ trang gốc'), true); }

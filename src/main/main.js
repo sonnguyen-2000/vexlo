@@ -465,7 +465,9 @@ function takeRefresh(page) {
 function requestRefresh(id, { auto = false } = {}) {
   const t = manager && manager.get(id);
   const page = t && t.state.meta && t.state.meta.page;
-  if (!t || t.state.status !== 'error' || !page || !/^https?:\/\//i.test(page)) { return false; }
+  // a finished download whose file was deleted can be fetched again the same way
+  const gone = !!t && t.state.status === 'done' && !!t.state.path && !fs.existsSync(t.state.path);
+  if (!t || (t.state.status !== 'error' && !gone) || !page || !/^https?:\/\//i.test(page)) { return false; }
   const prev = refreshWanted.get(id);
   if (prev && auto) { return true; }
   // Pressed again after a failed try: start over (a new request number makes the extension forget its waiting time and open the page again).
@@ -521,11 +523,21 @@ function handleExternalAdd(items) {
     const replaceId = dup && dup.type === 'error' ? dup.task.id : undefined; // failed before: replace it, keep the plain name
     const filename = it.filename || (replaceId ? dup.task.filename : undefined);
     const askNow = ask && !refreshed; // a link the user asked to refresh starts at once, no confirmation window
+    // The windows of the downloads this one replaces would stay behind on their error: close them, the new one takes the spot.
+    let oldPos = null;
+    // finished downloads of the same file whose file is gone from the disk: only the new one stays in the list
+    const goneIds = manager.list().filter((t) => t.status === 'done' && t.path && !fs.existsSync(t.path)
+      && (stripHash(t.url) === stripHash(it.url) || (filename && String(t.filename).toLowerCase() === String(filename).toLowerCase()) || t.id === refreshed)).map((t) => t.id);
+    for (const oid of [refreshed, replaceId, ...goneIds]) {
+      const w = oid && progressByTask.get(oid);
+      if (w && !w.isDestroyed()) { oldPos = w.getPosition(); w.destroy(); }
+    }
+    for (const gid of goneIds) { if (gid !== replaceId) { manager.remove(gid, { deleteFile: false }).catch(() => {}); } }
     const id = manager.add({
       ...it, filename, replaceId, dir, autoBase: settings.categorize && !it.filename ? settings.downloadDir : '', connections: settings.connections, start: !askNow, pending: askNow,
     });
     if (refreshed) { justRefreshed.set(rk, { at: Date.now(), id }); autoRefreshes.set(id, autoRefreshes.get(refreshed) || 0); } // the new download inherits the count: no endless refresh loop
-    if (askNow) { openConfirm(id, { replaced: !!replaceId }); } else if (items.length <= 3) { openProgress(id); }
+    if (askNow) { openConfirm(id, { replaced: !!replaceId }); } else if (items.length <= 3 || oldPos) { openProgress(id, oldPos); }
     return id;
   });
 }
@@ -634,7 +646,7 @@ function popOnTop(win) {
   win.moveTop();
 }
 
-function openProgress(id) {
+function openProgress(id, at) {
   if (!settings.progressWindow || !manager.get(id)) { return; }
   const existing = progressByTask.get(id);
   if (existing && !existing.isDestroyed()) { popOnTop(existing); existing.show(); existing.focus(); return; }
@@ -650,7 +662,7 @@ function openProgress(id) {
   progressByTask.set(id, win);
   win.loadFile(path.join(RENDERER, 'progress.html'), pageOpts()).catch(() => { if (!win.isDestroyed()) { win.close(); } });
   win.once('ready-to-show', () => {
-    if (n) { const [x, y] = win.getPosition(); win.setPosition(x + n * 28, y + n * 28); }
+    if (at) { win.setPosition(at[0], at[1]); } else if (n) { const [x, y] = win.getPosition(); win.setPosition(x + n * 28, y + n * 28); }
     // Pop-up on: raised to the front once, without stealing keyboard focus. Off: a normal window, no raise.
     popOnTop(win);
     win.showInactive();
@@ -756,9 +768,12 @@ function registerIpc() {
   });
   ipcMain.handle('dl:refresh', (_e, idOrIds) => {
     const list = (Array.isArray(idOrIds) ? idOrIds : [idOrIds]).filter((x) => typeof x === 'string');
-    let n = 0;
-    for (const id of list) { if (requestRefresh(id)) { n++; autoRefreshes.delete(id); } }
-    return { n, waiting: n > 0 && !extensionAlive() };
+    let n = 0; let kept = 0;
+    for (const id of list) {
+      if (requestRefresh(id)) { n++; autoRefreshes.delete(id); }
+      else if (manager.get(id)?.state.status === 'done') { kept++; } // finished and the file is still there
+    }
+    return { n, kept, waiting: n > 0 && !extensionAlive() };
   });
   // "Xem thử phần đã tải": open what an unfinished download has so far in the computer's own player.
   ipcMain.handle('dl:preview', async (_e, id) => {

@@ -110,6 +110,26 @@ impl AppBackend {
             let (m, old) = (core.manager.clone(), task.clone());
             tauri::async_runtime::spawn(async move { m.remove(&old, false).await });
         }
+        // the windows of the downloads this one replaces would stay behind, stuck on their error: close them, the new one takes the spot
+        let mut old_pos = None;
+        // finished downloads of the same file whose file is gone from the disk: only the new one stays in the list
+        let mut gone: Vec<String> = vec![];
+        for t in &tasks {
+            let same_url = crate::refresh::strip_hash(&t.url) == crate::refresh::strip_hash(&url);
+            let same_name = !filename.is_empty() && t.filename.eq_ignore_ascii_case(&filename);
+            if t.status == "done" && !t.path.is_empty() && !Path::new(&t.path).exists() && (same_url || same_name || t.id == refreshed) {
+                gone.push(t.id.clone());
+            }
+        }
+        for old in [refreshed.clone(), match &dup { Some(Duplicate::Error { task }) => task.clone(), _ => String::new() }].into_iter().chain(gone.iter().cloned()) {
+            if !old.is_empty() {
+                old_pos = crate::progress::close_progress(&self.app, &old).or(old_pos);
+            }
+        }
+        for old in gone {
+            let m = core.manager.clone();
+            tauri::async_runtime::spawn(async move { m.remove(&old, false).await });
+        }
         let id = core.manager.add(&Value::Object(item))?;
         if !refreshed.is_empty() {
             let mut g = core.refresh.lock().unwrap();
@@ -120,7 +140,9 @@ impl AppBackend {
         if ask {
             open_confirm(&self.app, core, &id, replaced);
         } else if follow {
-            crate::progress::open_progress(&self.app, core, &id);
+            crate::progress::open_progress_at(&self.app, core, &id, old_pos);
+        } else if old_pos.is_some() {
+            crate::progress::open_progress_at(&self.app, core, &id, old_pos); // it was followed before: keep following the new one
         }
         Ok(id)
     }
